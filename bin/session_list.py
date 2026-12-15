@@ -67,8 +67,18 @@ def watched_rows(sessions, watched):
     return sorted(rows, key=rank)
 
 
+def add_rank(session):
+    """Blocked (waiting for a first prompt) first, other live sessions next, exited last."""
+    if session["phase"] == "blocked":
+        return 0
+    return 1 if session["isRunning"] else 2
+
+
 def addable_rows(sessions, watched):
-    return sorted((s for s in sessions.values() if s["id"] not in watched), key=lambda s: -s["startedAt"])
+    return sorted(
+        (s for s in sessions.values() if s["id"] not in watched),
+        key=lambda s: (add_rank(s), -s["startedAt"]),
+    )
 
 
 def log(message):

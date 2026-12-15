@@ -50,6 +50,13 @@ class WatchListTest(unittest.TestCase):
 
         self.assertEqual([r["id"] for r in session_list.addable_rows(sessions, ["b"])], ["c", "a"])
 
+    def test_addable_rows_put_blocked_first_and_exited_last(self):
+        sessions, _ = fetched()
+        sessions["d"] = {"id": "d", "name": "resumed", "phase": "blocked", "isRunning": True, "startedAt": 0}
+        sessions["e"] = {"id": "e", "name": "stopped new", "phase": "done", "isRunning": False, "startedAt": 9}
+
+        self.assertEqual([r["id"] for r in session_list.addable_rows(sessions, [])], ["d", "c", "b", "e", "a"])
+
     def test_round_trips_watch_file(self):
         with tempfile.TemporaryDirectory() as root:
             path = pathlib.Path(root) / "nested" / "watched.json"
