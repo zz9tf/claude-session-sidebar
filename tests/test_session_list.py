@@ -156,9 +156,8 @@ class MouseTest(unittest.TestCase):
 
         with mock.patch.object(session_list.curses, "getmouse", side_effect=error), \
                 mock.patch.object(session_list, "log") as log:
-            keep_running = sidebar.handle(session_list.curses.KEY_MOUSE)
+            sidebar.handle(session_list.curses.KEY_MOUSE)
 
-        self.assertTrue(keep_running)
         log.assert_called_once()
 
     def test_watching_click_adds_only_the_clicked_session(self):
@@ -298,6 +297,66 @@ class RenameTest(unittest.TestCase):
             sidebar.handle(ord("r"))
 
         self.assertEqual(sidebar.notice, "rename failed: timed out")
+
+
+class WatchWindowTest(unittest.TestCase):
+    def sidebar(self, watched):
+        with mock.patch.object(session_list, "load_watched", return_value=watched):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        return sidebar
+
+    def test_open_watch_starts_a_detached_tmux_attached_to_the_session(self):
+        with mock.patch.object(session_list.subprocess, "run") as run:
+            session_list.open_watch("b")
+
+        self.assertEqual(
+            run.call_args.args[0],
+            ["tmux", "new-session", "-d", "-s", "cw-b", "claude attach b"],
+        )
+
+    def test_open_watch_ids_reads_only_watch_sessions(self):
+        listing = subprocess.CompletedProcess([], 0, stdout="claude-sessions\ncw-b\nother\n")
+        with mock.patch.object(session_list.subprocess, "run", return_value=listing):
+            self.assertEqual(session_list.open_watch_ids(), {"b"})
+
+    def test_w_opens_once_and_shows_the_attach_command(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(session_list, "open_watch") as open_watch:
+            sidebar.handle(ord("w"))
+            sidebar.handle(ord("w"))
+
+        open_watch.assert_called_once_with("b")
+        self.assertIn("tmux attach -t cw-b", sidebar.notice)
+
+    def test_q_closes_the_open_watch_window(self):
+        sidebar = self.sidebar(["b"])
+        sidebar.watching = {"b"}
+        with mock.patch.object(session_list, "close_watch") as close_watch:
+            sidebar.handle(ord("q"))
+
+        close_watch.assert_called_once_with("b")
+        self.assertEqual(sidebar.watching, set())
+
+    def test_q_without_a_watch_window_only_says_so(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(session_list, "close_watch") as close_watch:
+            sidebar.handle(ord("q"))
+
+        close_watch.assert_not_called()
+        self.assertIn("no watch window", sidebar.notice)
+
+    def test_stopping_a_session_closes_its_watch_window(self):
+        sidebar = self.sidebar(["b"])
+        sidebar.watching = {"b"}
+        with mock.patch.object(sidebar, "confirm", return_value=True), \
+                mock.patch.object(session_list, "stop_session"), \
+                mock.patch.object(session_list, "save_watched"), \
+                mock.patch.object(session_list, "close_watch") as close_watch, \
+                mock.patch.object(sidebar, "refresh"):
+            sidebar.handle(ord("s"))
+
+        close_watch.assert_called_once_with("b")
 
 
 if __name__ == "__main__":

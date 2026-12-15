@@ -40,8 +40,9 @@ ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
 | `x` | unwatch the selected session (it keeps running; only hidden here) |
 | `s` | stop the selected session after a `y/n` confirmation, and unwatch it (its transcript stays; `a` can watch and reopen it) |
 | `r` | rename the selected running session (sent to it as `/rename`) |
+| `w` | open the selected session in its own tmux session `cw-<id>`, to view from another terminal (`tmux attach -t cw-<id>`); marked `· w` in the list |
+| `q` | close that `cw-<id>` tmux session (the session itself keeps running) |
 | `↑` `↓` / `j` `k` | move the cursor |
-| `q` | close the sidebar |
 
 The list refreshes every 2 seconds on its own.
 

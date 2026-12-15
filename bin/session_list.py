@@ -220,6 +220,35 @@ def rename_session(session_id, name):
         subprocess.run(["tmux", "kill-session", "-t", viewer], check=True)
 
 
+# Short so `tmux attach -t cw-<id>` fits one 28-column sidebar row.
+WATCH_PREFIX = "cw-"
+
+
+def watch_name(session_id):
+    """The tmux session a watch window lives in; attach to it from any terminal."""
+    return f"{WATCH_PREFIX}{session_id}"
+
+
+def open_watch_ids():
+    out = subprocess.run(
+        ["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, check=True
+    ).stdout
+    return {name[len(WATCH_PREFIX):] for name in out.split() if name.startswith(WATCH_PREFIX)}
+
+
+def open_watch(session_id):
+    """A separate tmux session showing the session, for a second terminal to attach to."""
+    subprocess.run(
+        ["tmux", "new-session", "-d", "-s", watch_name(session_id), f"claude attach {session_id}"],
+        check=True,
+    )
+
+
+def close_watch(session_id):
+    """Ends only the viewer; the session keeps running."""
+    subprocess.run(["tmux", "kill-session", "-t", watch_name(session_id)], check=True)
+
+
 def stop_session(session_id):
     """Ends the session's process; its transcript stays, so attaching restarts it."""
     done = subprocess.run(["claude", "stop", session_id], capture_output=True, text=True)
@@ -240,6 +269,7 @@ class SessionList:
         self.error = None
         self.notice = None
         self.actions = {}
+        self.watching = set()
         self.fetched_at = 0.0
 
     @property
@@ -251,6 +281,7 @@ class SessionList:
     def refresh(self):
         try:
             self.sessions = fetch_sessions()
+            self.watching = open_watch_ids()
             self.error = None
         except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
             self.error = str(exc)
@@ -274,7 +305,7 @@ class SessionList:
         self.actions = {}
         rows = self.rows
         footer = (
-            ["⏎ open", "n new", "a add", "x hide", "s stop", "r rename"]
+            ["⏎ open", "n new", "a add", "x hide", "s stop", "r rename", "w watch", "q close"]
             if self.mode == WATCHED
             else ["⏎/click watch", "esc back"]
         )
@@ -296,7 +327,9 @@ class SessionList:
             put("ADD TO WATCH", curses.A_BOLD)
         for message in (self.error, self.notice):
             if message:
-                put(message, curses.color_pair(3))
+                for line in message.split("\n"):
+                    for row in wrap(line, width, ""):
+                        put(row, curses.color_pair(3))
         put("")
         if self.mode == WATCHED:
             put("+ new session", curses.color_pair(1) | curses.A_BOLD, ("cmd", "new"))
@@ -319,6 +352,8 @@ class SessionList:
             detail = s["phase"] if s["isRunning"] or s["phase"] == "missing" else f"{s['phase']} · exited"
             if s["cwd"]:
                 detail += f" · {os.path.basename(s['cwd'])}"
+            if s["id"] in self.watching:
+                detail += " · w"
             for row in wrap(detail, width, "  ", first="  "):
                 put(row, attr | curses.A_DIM, ("open", index))
         for offset, row in enumerate(footer_rows):
@@ -385,8 +420,37 @@ class SessionList:
             self.notice = f"stop failed: {exc}"
             return
         self.notice = None
+        if session["id"] in self.watching:
+            close_watch(session["id"])
+            self.watching.discard(session["id"])
         self.set_watched([i for i in self.watched if i != session["id"]])
         self.refresh()
+
+    def watch_selected(self):
+        """Opens (or points back to) the session's own tmux, for a second terminal."""
+        rows = self.rows
+        if self.mode != WATCHED or not rows:
+            return
+        session = rows[self.cursor]
+        if session["phase"] == "missing":
+            self.notice = f"{session['id']} no longer exists"
+            return
+        if session["id"] not in self.watching:
+            open_watch(session["id"])
+            self.watching.add(session["id"])
+        self.notice = f"watch from another terminal:\ntmux attach -t {watch_name(session['id'])}"
+
+    def close_watch_selected(self):
+        rows = self.rows
+        if self.mode != WATCHED or not rows:
+            return
+        session_id = rows[self.cursor]["id"]
+        if session_id not in self.watching:
+            self.notice = "no watch window open for it"
+            return
+        close_watch(session_id)
+        self.watching.discard(session_id)
+        self.notice = None
 
     def rename_selected(self):
         """Running sessions only: attaching an exited one to rename it would restart it."""
@@ -487,9 +551,6 @@ class SessionList:
             self.switch_mode(WATCHED)
 
     def handle(self, key):
-        """Returns False when the person asked to quit."""
-        if key == ord("q"):
-            return False
         if key in (curses.KEY_UP, ord("k")):
             self.cursor = max(0, self.cursor - 1)
         elif key in (curses.KEY_DOWN, ord("j")):
@@ -508,6 +569,10 @@ class SessionList:
             self.stop_selected()
         elif key == ord("r"):
             self.rename_selected()
+        elif key == ord("w"):
+            self.watch_selected()
+        elif key == ord("q"):
+            self.close_watch_selected()
         elif key == curses.KEY_MOUSE:
             try:
                 _, _, my, _, state = curses.getmouse()
@@ -515,7 +580,7 @@ class SessionList:
                 # ncurses reports KEY_MOUSE for sequences it then cannot decode
                 # (seen from VS Code's terminal through tmux); they carry no click.
                 log("ignored a mouse event ncurses could not decode")
-                return True
+                return
             # One click arrives as press then release; acting on both fired the
             # row that the press redrew under the pointer (back -> new session).
             if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
@@ -524,7 +589,6 @@ class SessionList:
                     self.activate(value)
                 elif kind == "cmd":
                     self.command(value)
-        return True
 
     def run(self):
         curses.curs_set(0)
@@ -540,8 +604,8 @@ class SessionList:
                 self.refresh()
             self.draw()
             key = self.screen.getch()
-            if key != -1 and not self.handle(key):
-                return
+            if key != -1:
+                self.handle(key)
 
 
 def main():
