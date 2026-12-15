@@ -14,16 +14,16 @@ automatically; any session can be unwatched without stopping it.
 +-- main pane ----------------------------+-- sidebar (28 columns) ---+
 | claude attach <selected id>             | WATCHING 3 · 1 working     |
 |                                         |                            |
-| (the full interactive session;          | + new session              |
-|  starts on `claude agents` until a      | + add existing             |
-|  session is picked)                     |                            |
-|                                         | ● api refactor             |
-|                                         |   working · backend        |
-|                                         | ▸ paper draft              |
+| (the full interactive session;          | ● api refactor             |
+|  starts on `claude agents` until a      |   working · backend        |
+|  session is picked)                     | ▸ paper draft              |
 |                                         |   idle · thesis            |
 |                                         | ✓ bug triage               |
 |                                         |   done · exited · backend  |
-|                                         | ⏎ open n new a add x ...   |
+|                                         |                            |
+|                                         |                            |
+|                                         |                            |
+|                                         | h help                     |
 +-----------------------------------------+----------------------------+
 ```
 
@@ -34,15 +34,20 @@ automatically; any session can be unwatched without stopping it.
   `session_list.py --target <main pane id>`; turns tmux mouse mode on.
 - `bin/session_list.py` (python, stdlib curses):
   - every 2s runs `claude agents --json --all` (exited sessions included);
-  - two views:
+  - four views; `a`, `l` and `h` open theirs and close it again, `esc` or
+    `← back` returns to the watch list; keys that change sessions (`n x s r w`)
+    act only on the watch list:
     - watched (default): only ids in `~/.config/claude-session-sidebar/watched.json`,
       sorted needs input, working, failed, idle, done, newest first within a
       group; ids no longer listed by the CLI show as `missing`; `x` unwatches;
-    - adding (`a` or `+ add existing`): every unwatched background session,
-      newest first; Enter/click watches it; `esc` or `← back` returns;
+    - adding (`a`): every unwatched background session, blocked first, exited
+      last, newest first within a group; Enter/click watches it;
+    - own tmux windows (`l`): sessions with an open `cw-<id>` tmux session and
+      the `tmux attach -t cw-<id>` command for each; `q` closes one;
+    - help (`h`): every key and status glyph;
   - two rows per session: `glyph name`, then `state[ · exited] · cwd basename`;
   - the watch file is written via temp file + rename;
-  - `+ new session` row (click) or `n`: asks first message (required), name
+  - `n`: asks first message (required), name
     (optional) and directory (default: cwd of the session open on the left),
     runs `claude --bg [--name N] "<message>"` there, watches and attaches the new id;
     a failure (e.g. untrusted workspace) stays shown until the next attempt;

@@ -32,7 +32,32 @@ GLYPHS = {
 # Lower sorts first: sessions that need the person float to the top.
 RANK = {"needs_input": 0, "waiting": 0, "working": 1, "busy": 1, "failed": 2, "idle": 3, "done": 4}
 
-WATCHED, ADDING = "watched", "adding"
+WATCHED, ADDING, MONITORS, HELP = "watched", "adding", "monitors", "help"
+
+# Short enough that each "key meaning" pair fits one row of the 28-column sidebar.
+HELP_KEYS = [
+    ("⏎/click", "open on the left"),
+    ("n", "new (auto-watched)"),
+    ("a", "add existing"),
+    ("x", "unwatch, no stop"),
+    ("s", "stop+unwatch (y/n)"),
+    ("r", "rename running one"),
+    ("w", "open in own tmux"),
+    ("l", "list own tmux"),
+    ("q", "close own tmux"),
+    ("h", "this help"),
+    ("↑↓ j k", "move"),
+    ("esc", "back"),
+]
+HELP_GLYPHS = [
+    ("●", "working"),
+    ("?", "needs your input"),
+    ("✗", "failed"),
+    ("○", "idle"),
+    ("✓", "done; + exited = stopped"),
+    ("·", "blocked / missing"),
+    ("▸", "open on the left"),
+]
 
 
 def fetch_sessions():
@@ -291,7 +316,11 @@ class SessionList:
     def rows(self):
         if self.mode == WATCHED:
             return watched_rows(self.sessions, self.watched)
-        return addable_rows(self.sessions, self.watched)
+        if self.mode == ADDING:
+            return addable_rows(self.sessions, self.watched)
+        if self.mode == MONITORS:
+            return watched_rows(self.sessions, sorted(self.watching))
+        return []
 
     def refresh(self):
         try:
@@ -319,11 +348,12 @@ class SessionList:
         # y -> what a click on that row does: ("open", index) or ("cmd", name)
         self.actions = {}
         rows = self.rows
-        footer = (
-            ["⏎ open", "n new", "a add", "x hide", "s stop", "r rename", "w watch", "q close"]
-            if self.mode == WATCHED
-            else ["⏎/click watch", "esc back"]
-        )
+        footer = {
+            WATCHED: ["h help"],
+            ADDING: ["⏎/click watch", "esc back"],
+            MONITORS: ["q close", "esc back"],
+            HELP: ["esc back"],
+        }[self.mode]
         footer_rows = pack(footer, width)
         y = 0
 
@@ -339,22 +369,32 @@ class SessionList:
             busy = sum(1 for s in rows if s["phase"] in ("working", "busy"))
             put(f"WATCHING {len(rows)} · {busy} working", curses.A_BOLD)
         else:
-            put("ADD TO WATCH", curses.A_BOLD)
+            put({ADDING: "ADD TO WATCH", MONITORS: "OWN TMUX WINDOWS", HELP: "HELP"}[self.mode], curses.A_BOLD)
         for message in (self.error, self.notice):
             if message:
                 for line in message.split("\n"):
                     for row in wrap(line, width, ""):
                         put(row, curses.color_pair(3))
         put("")
-        if self.mode == WATCHED:
-            put("+ new session", curses.color_pair(1) | curses.A_BOLD, ("cmd", "new"))
-            put("+ add existing", curses.color_pair(1), ("cmd", "add"))
-        else:
+        if self.mode != WATCHED:
             put("← back", curses.color_pair(1) | curses.A_BOLD, ("cmd", "back"))
-        put("")
-        if not rows:
-            empty = "Nothing watched yet." if self.mode == WATCHED else "Every session is watched."
-            put(empty, curses.A_DIM)
+            put("")
+        if self.mode == HELP:
+            for key, meaning in HELP_KEYS:
+                for row in wrap(meaning, width, "  ", first=f"{key} "):
+                    put(row)
+            put("")
+            for glyph, meaning in HELP_GLYPHS:
+                for row in wrap(meaning, width, "  ", first=f"{glyph} "):
+                    put(row)
+        elif not rows:
+            empty = {
+                WATCHED: "Nothing watched yet. a: add, n: new, h: help",
+                ADDING: "Every session is watched.",
+                MONITORS: "None open. w on a session opens one.",
+            }[self.mode]
+            for row in wrap(empty, width, ""):
+                put(row, curses.A_DIM)
         for index, s in enumerate(rows):
             attr = curses.A_REVERSE if index == self.cursor else 0
             if s["phase"] in ("working", "busy"):
@@ -364,11 +404,14 @@ class SessionList:
             mark = "▸" if s["id"] == self.attached_id else GLYPHS.get(s["phase"], "·")
             for row in wrap(f"{mark} {s['name']}", width, "  "):
                 put(row, attr | curses.A_BOLD, ("open", index))
+            if self.mode == MONITORS:
+                # Unindented so the whole command fits one row, ready to copy.
+                for row in wrap(f"tmux attach -t {watch_name(s['id'])}", width, ""):
+                    put(row, attr | curses.A_DIM, ("open", index))
+                continue
             detail = s["phase"] if s["isRunning"] or s["phase"] == "missing" else f"{s['phase']} · exited"
             if s["cwd"]:
                 detail += f" · {os.path.basename(s['cwd'])}"
-            if s["id"] in self.watching:
-                detail += " · w"
             for row in wrap(detail, width, "  ", first="  "):
                 put(row, attr | curses.A_DIM, ("open", index))
         for offset, row in enumerate(footer_rows):
@@ -457,11 +500,10 @@ class SessionList:
         if session["id"] not in self.watching:
             open_watch(session["id"])
             self.watching.add(session["id"])
-        self.notice = f"watch from another terminal:\ntmux attach -t {watch_name(session['id'])}"
 
     def close_watch_selected(self):
         rows = self.rows
-        if self.mode != WATCHED or not rows:
+        if self.mode not in (WATCHED, MONITORS) or not rows:
             return
         session_id = rows[self.cursor]["id"]
         if session_id not in self.watching:
@@ -562,36 +604,38 @@ class SessionList:
         self.refresh()
 
     def command(self, name):
-        if name == "new":
-            self.new_session()
-        elif name == "add":
-            self.switch_mode(ADDING)
-        elif name == "back":
+        if name == "back":
             self.switch_mode(WATCHED)
 
+    def toggle(self, mode):
+        """h, l and a open their view, and close it again from inside it."""
+        self.switch_mode(WATCHED if self.mode == mode else mode)
+
     def handle(self, key):
+        # Keys that change sessions act only on the watch list, so a stray
+        # press on the help or add view cannot stop or rename anything.
+        on_list = {
+            ord("n"): self.new_session,
+            ord("x"): self.unwatch,
+            ord("s"): self.stop_selected,
+            ord("r"): self.rename_selected,
+            ord("w"): self.watch_selected,
+        }
+        views = {ord("h"): HELP, ord("l"): MONITORS, ord("a"): ADDING}
         if key in (curses.KEY_UP, ord("k")):
             self.cursor = max(0, self.cursor - 1)
         elif key in (curses.KEY_DOWN, ord("j")):
             self.cursor = min(len(self.rows) - 1, self.cursor + 1)
         elif key in (curses.KEY_ENTER, 10, 13):
             self.activate(self.cursor)
-        elif key == ord("n"):
-            self.new_session()
-        elif key == ord("a"):
-            self.switch_mode(ADDING if self.mode == WATCHED else WATCHED)
-        elif key == 27 and self.mode == ADDING:
+        elif key in views:
+            self.toggle(views[key])
+        elif key == 27:
             self.switch_mode(WATCHED)
-        elif key == ord("x"):
-            self.unwatch()
-        elif key == ord("s"):
-            self.stop_selected()
-        elif key == ord("r"):
-            self.rename_selected()
-        elif key == ord("w"):
-            self.watch_selected()
         elif key == ord("q"):
             self.close_watch_selected()
+        elif key in on_list and self.mode == WATCHED:
+            on_list[key]()
         elif key == curses.KEY_MOUSE:
             try:
                 _, _, my, _, state = curses.getmouse()

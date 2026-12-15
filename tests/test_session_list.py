@@ -179,10 +179,10 @@ class MouseTest(unittest.TestCase):
 
 
 def layout(sidebar):
-    """The click map draw() builds, without a screen: header, blank, commands, blank, two rows per session."""
+    """The click map draw() builds, without a screen: header, blank, [back, blank,] two rows per session."""
     if sidebar.mode == session_list.WATCHED:
-        actions = {2: ("cmd", "new"), 3: ("cmd", "add")}
-        first = 5
+        actions = {}
+        first = 2
     else:
         actions = {2: ("cmd", "back")}
         first = 4
@@ -362,14 +362,31 @@ class WatchWindowTest(unittest.TestCase):
         with mock.patch.object(session_list.subprocess, "run", return_value=listing):
             self.assertEqual(session_list.open_watch_ids(), {"b"})
 
-    def test_w_opens_once_and_shows_the_attach_command(self):
+    def test_w_opens_once_and_writes_nothing_on_the_watch_list(self):
         sidebar = self.sidebar(["b"])
         with mock.patch.object(session_list, "open_watch") as open_watch:
             sidebar.handle(ord("w"))
             sidebar.handle(ord("w"))
 
         open_watch.assert_called_once_with("b")
-        self.assertIn("tmux attach -t cw-b", sidebar.notice)
+        self.assertIsNone(sidebar.notice)
+
+    def test_l_lists_open_windows_and_q_closes_the_selected_one(self):
+        sidebar = self.sidebar(["b", "c"])
+        sidebar.watching = {"c"}
+
+        sidebar.handle(ord("l"))
+        self.assertEqual(sidebar.mode, session_list.MONITORS)
+        self.assertEqual([r["id"] for r in sidebar.rows], ["c"])
+
+        with mock.patch.object(session_list, "close_watch") as close_watch:
+            sidebar.handle(ord("q"))
+        close_watch.assert_called_once_with("c")
+
+        sidebar.handle(27)
+        self.assertEqual(sidebar.mode, session_list.WATCHED)
+
+
 
     def test_q_closes_the_open_watch_window(self):
         sidebar = self.sidebar(["b"])
@@ -399,6 +416,39 @@ class WatchWindowTest(unittest.TestCase):
             sidebar.handle(ord("s"))
 
         close_watch.assert_called_once_with("b")
+
+
+class ViewsTest(unittest.TestCase):
+    def sidebar(self):
+        with mock.patch.object(session_list, "load_watched", return_value=["b"]):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        return sidebar
+
+    def test_h_opens_help_and_esc_or_h_returns(self):
+        sidebar = self.sidebar()
+        for back in (27, ord("h")):
+            sidebar.handle(ord("h"))
+            self.assertEqual(sidebar.mode, session_list.HELP)
+            sidebar.handle(back)
+            self.assertEqual(sidebar.mode, session_list.WATCHED)
+
+    def test_session_keys_do_nothing_outside_the_watch_list(self):
+        sidebar = self.sidebar()
+        sidebar.handle(ord("h"))
+        with mock.patch.object(sidebar, "stop_selected") as stop, \
+                mock.patch.object(sidebar, "new_session") as new, \
+                mock.patch.object(sidebar, "watch_selected") as watch:
+            for key in "snw":
+                sidebar.handle(ord(key))
+
+        stop.assert_not_called()
+        new.assert_not_called()
+        watch.assert_not_called()
+
+    def test_help_lists_every_view_key(self):
+        keys = {key for key, _ in session_list.HELP_KEYS}
+        self.assertTrue({"n", "a", "x", "s", "r", "w", "l", "q", "h", "esc"} <= keys)
 
 
 if __name__ == "__main__":

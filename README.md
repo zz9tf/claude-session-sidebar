@@ -35,13 +35,16 @@ ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
 | In the sidebar | Action |
 | --- | --- |
 | click a session / `⏎` | open it on the left (focus moves there) |
-| click `+ new session` / `n` | start a new background session, watch it and open it (see below) |
-| click `+ add existing` / `a` | pick sessions to watch from all background sessions; `esc` / `← back` returns |
+| `n` | start a new background session, watch it and open it (see below) |
+| `a` | pick sessions to watch from all background sessions (blocked first, exited last) |
 | `x` | unwatch the selected session (it keeps running; only hidden here) |
 | `s` | stop the selected session after a `y/n` confirmation, and unwatch it (its transcript stays; `a` can watch and reopen it) |
 | `r` | rename the selected running session (sent to it as `/rename`) |
-| `w` | open the selected session in its own tmux session `cw-<id>`, to view from another terminal (`tmux attach -t cw-<id>`); marked `· w` in the list |
-| `q` | close that `cw-<id>` tmux session (the session itself keeps running) |
+| `w` | open the selected session in its own tmux session `cw-<id>`, to view from another terminal |
+| `l` | list the open `cw-<id>` sessions with their `tmux attach -t cw-<id>` commands |
+| `q` | close the selected session's `cw-<id>` (on the list or in `l`); the session keeps running |
+| `h` | show every key and status icon |
+| `esc` / click `← back` | leave `a`, `l` or `h` (pressing the same key again also does) |
 | `↑` `↓` / `j` `k` | move the cursor |
 
 The list refreshes every 2 seconds on its own.
@@ -62,7 +65,7 @@ session deleted with `claude rm` stays listed dimmed until you unwatch it.
 
 ### Starting a new session (new topic)
 
-Click `+ new session` at the top of the sidebar, or press `n`, then answer
+Press `n` in the sidebar, then answer
 three prompts (`esc` cancels):
 
 1. **first message**: required; the task the new session starts on.
