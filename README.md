@@ -5,7 +5,7 @@ session on the left, a live list of the sessions you chose to watch on the
 right. Click a session (or select it and press Enter) to switch the left side to it.
 
 ```
-+-- open session (~80%) ----------------+-- sessions (~20%) --+
++-- open session -----------------------+-- sessions (28 col) +
 | claude attach <id>                    | ● api refactor      |
 |                                       | ▸ paper draft       |
 |                                       | ✓ bug triage        |
@@ -45,7 +45,7 @@ ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
 Moving between panes: click a pane, or `Ctrl+b` then `←`/`→`.
 Leave the whole layout: `Ctrl+b d` (sessions keep running); re-run
 `claude-sessions` to come back. Settings via environment variables:
-`CLAUDE_SESSIONS_SIDEBAR_PERCENT` (default 20) and
+`CLAUDE_SESSIONS_SIDEBAR_COLUMNS` (default 28) and
 `CLAUDE_SESSIONS_TMUX_NAME` (default `claude-sessions`).
 
 ### The watch list

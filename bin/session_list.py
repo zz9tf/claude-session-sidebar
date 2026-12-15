@@ -227,7 +227,7 @@ class SessionList:
                 detail += f" · {os.path.basename(s['cwd'])}"
             put(f"  {detail}", attr | curses.A_DIM, ("open", index))
         footer = (
-            "⏎ open  n new  a add  x unwatch  q quit"
+            "⏎ open n new a add x hide"
             if self.mode == WATCHED
             else "⏎/click watch  esc back"
         )

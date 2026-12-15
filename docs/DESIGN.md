@@ -3,15 +3,15 @@
 ## Goal
 
 Focus on a handful of Claude Code sessions at once: a persistent list of the
-sessions the person chose to watch on the right (~20%), and the selected
-session open and usable on the left (~80%). Clicking a session in the list
+sessions the person chose to watch in a narrow right column (28 columns by default), and the selected
+session open and usable on the left. Clicking a session in the list
 switches the left side to it. Sessions started from the sidebar are watched
 automatically; any session can be unwatched without stopping it.
 
 ## Layout
 
 ```
-+-- main pane (~80%) ---------------------+-- sidebar (~20%) ----------+
++-- main pane ----------------------------+-- sidebar (28 columns) ---+
 | claude attach <selected id>             | WATCHING 3 · 1 working     |
 |                                         |                            |
 | (the full interactive session;          | + new session              |
