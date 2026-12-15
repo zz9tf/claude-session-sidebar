@@ -68,6 +68,23 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(session_list.clip("Lab notes 框架搭建", 14), "Lab notes 框…")
 
 
+class WrapTest(unittest.TestCase):
+    def test_breaks_at_the_last_space_that_fits(self):
+        self.assertEqual(
+            session_list.wrap("● claude code multi-agent sidebar", 28, "  "),
+            ["● claude code multi-agent", "  sidebar"],
+        )
+
+    def test_breaks_cjk_by_cell_width(self):
+        self.assertEqual(session_list.wrap("框架搭建整理", 6, "  "), ["框架搭", "  建整", "  理"])
+
+    def test_breaks_a_word_longer_than_a_row(self):
+        self.assertEqual(session_list.wrap("abcdefghij", 4, "  "), ["abcd", "  ef", "  gh", "  ij"])
+
+    def test_first_row_prefix_survives_whitespace_collapse(self):
+        self.assertEqual(session_list.wrap("done ·\n Desktop", 40, "  ", first="  "), ["  done · Desktop"])
+
+
 class AttachTest(unittest.TestCase):
     def test_respawns_main_pane_and_focuses_it(self):
         with mock.patch.object(session_list.subprocess, "run") as run:

@@ -114,6 +114,34 @@ def clip(text, width):
     return out + "…"
 
 
+def wrap(text, width, indent, first=""):
+    """
+    Splits into terminal rows of at most `width` cells: the first led by
+    `first`, the rest by `indent`. Breaks at a space when one fits; CJK runs
+    and words longer than a row break anywhere.
+    """
+    text = " ".join(text.split())
+    rows, prefix = [], first
+    while True:
+        room = width - sum(map(cell_width, prefix))
+        if sum(map(cell_width, text)) <= room:
+            rows.append(prefix + text)
+            return rows
+        cut, used = 0, 0
+        for i, char in enumerate(text):
+            if used + cell_width(char) > room:
+                break
+            used += cell_width(char)
+            cut = i + 1
+        space = text.rfind(" ", 0, cut + 1)
+        if space > 0:
+            cut = space
+        cut = max(cut, 1)
+        rows.append(prefix + text[:cut].rstrip())
+        text = text[cut:].lstrip()
+        prefix = indent
+
+
 def attach(target_pane, session_id):
     """
     `respawn-pane -k` ends only the viewer in the main pane; the background
@@ -221,11 +249,13 @@ class SessionList:
             elif s["phase"] in ("needs_input", "waiting", "failed"):
                 attr |= curses.color_pair(3)
             mark = "▸" if s["id"] == self.attached_id else GLYPHS.get(s["phase"], "·")
-            put(f"{mark} {s['name']}", attr | curses.A_BOLD, ("open", index))
+            for row in wrap(f"{mark} {s['name']}", width, "  "):
+                put(row, attr | curses.A_BOLD, ("open", index))
             detail = s["phase"] if s["isRunning"] or s["phase"] == "missing" else f"{s['phase']} · exited"
             if s["cwd"]:
                 detail += f" · {os.path.basename(s['cwd'])}"
-            put(f"  {detail}", attr | curses.A_DIM, ("open", index))
+            for row in wrap(detail, width, "  ", first="  "):
+                put(row, attr | curses.A_DIM, ("open", index))
         footer = (
             "⏎ open n new a add x hide"
             if self.mode == WATCHED
