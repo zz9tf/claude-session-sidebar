@@ -154,6 +154,11 @@ def attach(target_pane, session_id):
     subprocess.run(["tmux", "select-pane", "-t", target_pane], check=True)
 
 
+def show_agent_view(target_pane):
+    """Puts the main pane back on the built-in agent list, its starting screen."""
+    subprocess.run(["tmux", "respawn-pane", "-k", "-t", target_pane, "claude agents"], check=True)
+
+
 def create_session(prompt, name, cwd):
     """
     `claude --bg` refuses to start without a first prompt in some workspaces
@@ -414,6 +419,10 @@ class SessionList:
             return
         if not self.confirm(f"Stop {session['name']}?"):
             return
+        if session["id"] == self.attached_id:
+            # Its viewer would exit with it and leave the main pane dead.
+            show_agent_view(self.target)
+            self.attached_id = None
         try:
             stop_session(session["id"])
         except RuntimeError as exc:

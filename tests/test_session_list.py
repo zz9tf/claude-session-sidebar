@@ -299,6 +299,41 @@ class RenameTest(unittest.TestCase):
         self.assertEqual(sidebar.notice, "rename failed: timed out")
 
 
+class StopAttachedTest(unittest.TestCase):
+    def sidebar(self, watched, attached):
+        with mock.patch.object(session_list, "load_watched", return_value=watched):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        sidebar.attached_id = attached
+        return sidebar
+
+    def stop(self, sidebar):
+        calls = mock.Mock()
+        with mock.patch.object(sidebar, "confirm", return_value=True), \
+                mock.patch.object(session_list, "show_agent_view", calls.show_agent_view), \
+                mock.patch.object(session_list, "stop_session", calls.stop_session), \
+                mock.patch.object(session_list, "save_watched"), \
+                mock.patch.object(sidebar, "refresh"):
+            sidebar.handle(ord("s"))
+        return calls
+
+    def test_stopping_the_open_session_first_returns_the_main_pane_to_agent_view(self):
+        sidebar = self.sidebar(["b"], attached="b")
+
+        calls = self.stop(sidebar)
+
+        self.assertEqual(calls.mock_calls, [mock.call.show_agent_view("%1"), mock.call.stop_session("b")])
+        self.assertIsNone(sidebar.attached_id)
+
+    def test_stopping_another_session_leaves_the_main_pane_alone(self):
+        sidebar = self.sidebar(["b", "c"], attached="c")
+
+        calls = self.stop(sidebar)
+
+        self.assertEqual(calls.mock_calls, [mock.call.stop_session("b")])
+        self.assertEqual(sidebar.attached_id, "c")
+
+
 class WatchWindowTest(unittest.TestCase):
     def sidebar(self, watched):
         with mock.patch.object(session_list, "load_watched", return_value=watched):
