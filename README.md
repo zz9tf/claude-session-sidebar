@@ -1,0 +1,105 @@
+# claude-session-sidebar
+
+A tmux layout for running several Claude Code sessions at once: the open
+session on the left, a live list of the sessions you chose to watch on the
+right. Click a session (or select it and press Enter) to switch the left side to it.
+
+```
++-- open session (~80%) ----------------+-- sessions (~20%) --+
+| claude attach <id>                    | ● api refactor      |
+|                                       | ▸ paper draft       |
+|                                       | ✓ bug triage        |
++---------------------------------------+---------------------+
+```
+
+## Requirements
+
+- Claude Code with `claude agents` / `claude attach` (tested on 2.1.287)
+- tmux (tested on 3.5a)
+- python3 with curses (standard library only)
+
+## Usage
+
+From a clone of this repository:
+
+```bash
+./bin/claude-sessions
+```
+
+Optional: put it on your PATH (any directory on your PATH works).
+
+```bash
+ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
+```
+
+| In the sidebar | Action |
+| --- | --- |
+| click a session / `⏎` | open it on the left (focus moves there) |
+| click `+ new session` / `n` | start a new background session, watch it and open it (see below) |
+| click `+ add existing` / `a` | pick sessions to watch from all background sessions; `esc` / `← back` returns |
+| `x` | unwatch the selected session (it keeps running; only hidden here) |
+| `↑` `↓` / `j` `k` | move the cursor |
+| `r` | refresh now (auto-refresh every 2s) |
+| `q` | close the sidebar |
+
+Moving between panes: click a pane, or `Ctrl+b` then `←`/`→`.
+Leave the whole layout: `Ctrl+b d` (sessions keep running); re-run
+`claude-sessions` to come back. Settings via environment variables:
+`CLAUDE_SESSIONS_SIDEBAR_PERCENT` (default 20) and
+`CLAUDE_SESSIONS_TMUX_NAME` (default `claude-sessions`).
+
+### The watch list
+
+The sidebar shows only watched sessions. The list lives in
+`~/.config/claude-session-sidebar/watched.json` (override with
+`CLAUDE_SESSIONS_WATCH_FILE`) and survives restarts. Sessions that have
+exited stay listed as `exited`; opening one starts it again. A watched
+session deleted with `claude rm` stays listed dimmed until you unwatch it.
+
+### Starting a new session (new topic)
+
+Click `+ new session` at the top of the sidebar, or press `n`, then answer
+three prompts (`esc` cancels):
+
+1. **first message**: required; the task the new session starts on.
+2. **name**: optional; `⏎` lets Claude name it.
+3. **directory**: defaults to the directory of the session open on the left.
+
+It runs `claude --bg [--name <name>] "<first message>"` in that directory and
+opens the new session on the left. If the directory has never been trusted,
+Claude Code refuses ("Workspace not trusted"); the sidebar shows that
+message. Fix it by running `claude` once in that directory and accepting the
+trust prompt.
+
+Only background sessions (started with `claude --bg` or from agent view)
+can be watched; plain interactive sessions have no id to attach.
+
+### If the sidebar crashes
+
+The sidebar pane stays open, shows the error and waits: press Enter to
+restart it. Every crash is appended to
+`~/.config/claude-session-sidebar/sidebar.log`.
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `bin/claude-sessions` | launcher: builds or reattaches the tmux layout |
+| `bin/session_list.py` | the sidebar (curses) |
+| `bin/run-sidebar` | runs the sidebar; on a crash logs it, shows it and offers a restart |
+| `tests/` | unit tests for the sidebar (`python -m unittest discover -s tests`) |
+| `docs/DESIGN.md` | design of the session switcher |
+| `docs/findings.md` | what Claude Code offers and why tmux was chosen |
+| `mod/agent-sidebar/` | Claude Code mod: in-app pane listing the current session's subagents |
+| `docs/agent-sidebar-mod-design.md` | design of that mod |
+
+## The in-app mod (`mod/agent-sidebar`)
+
+A Claude Code plugin that docks a pane listing the subagents of the current
+session with their status; selecting one shows its latest messages. Load it with:
+
+```bash
+claude --plugin-dir ./mod/agent-sidebar
+```
+
+Checks: `claude plugin validate mod/agent-sidebar` and `claude plugin test mod/agent-sidebar`.

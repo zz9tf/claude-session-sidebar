@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Opens a tmux layout: the opened Claude Code session on the left (~80%),
+# the list of every session on the right (~20%). Re-running reattaches.
+set -euo pipefail
+
+TMUX_SESSION="${CLAUDE_SESSIONS_TMUX_NAME:-claude-sessions}"
+SIDEBAR_PERCENT="${CLAUDE_SESSIONS_SIDEBAR_PERCENT:-20}"
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+open_layout() {
+  if [[ -n "${TMUX:-}" ]]; then
+    tmux switch-client -t "$TMUX_SESSION"
+  else
+    tmux attach-session -t "$TMUX_SESSION"
+  fi
+}
+
+if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
+  open_layout
+  exit 0
+fi
+
+# The main pane starts on the built-in agent view until a session is picked.
+main_pane="$(tmux new-session -d -s "$TMUX_SESSION" -x "$(tput cols)" -y "$(tput lines)" \
+  -P -F '#{pane_id}' "claude agents")"
+tmux set-option -t "$TMUX_SESSION" mouse on
+tmux split-window -h -l "${SIDEBAR_PERCENT}%" -t "$main_pane" \
+  "'$HERE/run-sidebar' '$main_pane'"
+tmux select-pane -t "$main_pane"
+open_layout

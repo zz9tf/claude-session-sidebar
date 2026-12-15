@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Sidebar of watched Claude Code sessions; picking one attaches it in the main tmux pane."""
+
+import argparse
+import curses
+import json
+import os
+import pathlib
+import re
+import subprocess
+import time
+import unicodedata
+
+REFRESH_SECONDS = 2.0
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+LOG_FILE = pathlib.Path("~/.config/claude-session-sidebar/sidebar.log").expanduser()
+WATCH_FILE = pathlib.Path(
+    os.environ.get("CLAUDE_SESSIONS_WATCH_FILE", "~/.config/claude-session-sidebar/watched.json")
+).expanduser()
+
+# `status` is the process's activity, `state` the job's outcome; state wins when present.
+GLYPHS = {
+    "working": "●",
+    "busy": "●",
+    "needs_input": "?",
+    "waiting": "?",
+    "done": "✓",
+    "failed": "✗",
+    "idle": "○",
+    "missing": "·",
+}
+# Lower sorts first: sessions that need the person float to the top.
+RANK = {"needs_input": 0, "waiting": 0, "working": 1, "busy": 1, "failed": 2, "idle": 3, "done": 4}
+
+WATCHED, ADDING = "watched", "adding"
+
+
+def fetch_sessions():
+    """
+    Only background sessions carry an `id` that `claude attach` accepts.
+    `--all` keeps exited ones, so a watched session that finished still shows;
+    attaching an exited session starts it again.
+    """
+    out = subprocess.run(
+        ["claude", "agents", "--json", "--all"], capture_output=True, text=True, check=True
+    ).stdout
+    sessions = {}
+    for s in json.loads(out):
+        if "id" in s:
+            # Exited sessions report `pid`/`status` as null or leave them out.
+            s["phase"] = s.get("state") or s.get("status") or "exited"
+            s["isRunning"] = s.get("pid") is not None
+            sessions[s["id"]] = s
+    return sessions
+
+
+def rank(session):
+    return (RANK.get(session["phase"], 5), -session["startedAt"])
+
+
+def watched_rows(sessions, watched):
+    """A watched id the CLI no longer lists (removed with `claude rm`) stays visible so it can be unwatched."""
+    rows = [
+        sessions.get(i) or {"id": i, "name": i, "phase": "missing", "cwd": "", "startedAt": 0, "isRunning": False}
+        for i in watched
+    ]
+    return sorted(rows, key=rank)
+
+
+def addable_rows(sessions, watched):
+    return sorted((s for s in sessions.values() if s["id"] not in watched), key=lambda s: -s["startedAt"])
+
+
+def log(message):
+    """stderr belongs to the curses screen while it runs, so notes go to the log file."""
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with LOG_FILE.open("a") as out:
+        out.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {message}\n")
+
+
+def load_watched(path=WATCH_FILE):
+    if not path.exists():
+        return []
+    return list(json.loads(path.read_text())["watched"])
+
+
+def save_watched(ids, path=WATCH_FILE):
+    """Write-then-rename so a crash never leaves a half-written list."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"watched": ids}, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def cell_width(char):
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def clip(text, width):
+    """
+    Rows must stay on one line or the click-to-row mapping breaks; widths are
+    terminal cells, so CJK session names count double.
+    """
+    indent = text[: len(text) - len(text.lstrip(" "))]
+    text = indent + " ".join(text.split())
+    if sum(map(cell_width, text)) <= width:
+        return text
+    out, used = "", 0
+    for char in text:
+        if used + cell_width(char) > width - 1:
+            break
+        out += char
+        used += cell_width(char)
+    return out + "…"
+
+
+def attach(target_pane, session_id):
+    """
+    `respawn-pane -k` ends only the viewer in the main pane; the background
+    session itself keeps running (see docs/findings.md).
+    """
+    subprocess.run(
+        ["tmux", "respawn-pane", "-k", "-t", target_pane, f"claude attach {session_id}"],
+        check=True,
+    )
+    subprocess.run(["tmux", "select-pane", "-t", target_pane], check=True)
+
+
+def create_session(prompt, name, cwd):
+    """
+    `claude --bg` refuses to start without a first prompt in some workspaces
+    (it reports the workspace as untrusted), so the prompt is required.
+    Returns the new session's id; raises with the CLI's own message.
+    """
+    argv = ["claude", "--bg", *(["--name", name] if name else []), prompt]
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    output = ANSI.sub("", done.stdout + done.stderr)
+    match = re.search(r"backgrounded · (\S+)", output)
+    if done.returncode != 0 or match is None:
+        raise RuntimeError(output.strip().splitlines()[0] if output.strip() else f"claude exited {done.returncode}")
+    return match.group(1)
+
+
+class SessionList:
+    def __init__(self, screen, target_pane):
+        self.screen = screen
+        self.target = target_pane
+        self.sessions = {}
+        self.watched = load_watched()
+        self.mode = WATCHED
+        self.cursor = 0
+        self.attached_id = None
+        self.error = None
+        self.notice = None
+        self.actions = {}
+        self.fetched_at = 0.0
+
+    @property
+    def rows(self):
+        if self.mode == WATCHED:
+            return watched_rows(self.sessions, self.watched)
+        return addable_rows(self.sessions, self.watched)
+
+    def refresh(self):
+        try:
+            self.sessions = fetch_sessions()
+            self.error = None
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            self.error = str(exc)
+        self.clamp_cursor()
+        self.fetched_at = time.monotonic()
+
+    def clamp_cursor(self):
+        self.cursor = min(self.cursor, max(0, len(self.rows) - 1))
+
+    def set_watched(self, ids):
+        self.watched = ids
+        save_watched(ids)
+        self.clamp_cursor()
+
+    def draw(self):
+        screen = self.screen
+        screen.erase()
+        height, width = screen.getmaxyx()
+        width -= 1
+        # y -> what a click on that row does: ("open", index) or ("cmd", name)
+        self.actions = {}
+        rows = self.rows
+        y = 0
+
+        def put(text, attr=0, action=None):
+            nonlocal y
+            if y < height - 1:
+                screen.addstr(y, 0, clip(text, width), attr)
+            if action:
+                self.actions[y] = action
+            y += 1
+
+        if self.mode == WATCHED:
+            busy = sum(1 for s in rows if s["phase"] in ("working", "busy"))
+            put(f"WATCHING {len(rows)} · {busy} working", curses.A_BOLD)
+        else:
+            put("ADD TO WATCH", curses.A_BOLD)
+        for message in (self.error, self.notice):
+            if message:
+                put(message, curses.color_pair(3))
+        put("")
+        if self.mode == WATCHED:
+            put("+ new session", curses.color_pair(1) | curses.A_BOLD, ("cmd", "new"))
+            put("+ add existing", curses.color_pair(1), ("cmd", "add"))
+        else:
+            put("← back", curses.color_pair(1) | curses.A_BOLD, ("cmd", "back"))
+        put("")
+        if not rows:
+            empty = "Nothing watched yet." if self.mode == WATCHED else "Every session is watched."
+            put(empty, curses.A_DIM)
+        for index, s in enumerate(rows):
+            attr = curses.A_REVERSE if index == self.cursor else 0
+            if s["phase"] in ("working", "busy"):
+                attr |= curses.color_pair(1)
+            elif s["phase"] in ("needs_input", "waiting", "failed"):
+                attr |= curses.color_pair(3)
+            mark = "▸" if s["id"] == self.attached_id else GLYPHS.get(s["phase"], "·")
+            put(f"{mark} {s['name']}", attr | curses.A_BOLD, ("open", index))
+            detail = s["phase"] if s["isRunning"] or s["phase"] == "missing" else f"{s['phase']} · exited"
+            if s["cwd"]:
+                detail += f" · {os.path.basename(s['cwd'])}"
+            put(f"  {detail}", attr | curses.A_DIM, ("open", index))
+        footer = (
+            "⏎ open  n new  a add  x unwatch  q quit"
+            if self.mode == WATCHED
+            else "⏎/click watch  esc back"
+        )
+        screen.addstr(height - 1, 0, clip(footer, width), curses.A_DIM)
+        screen.refresh()
+
+    def activate(self, index):
+        """Enter or click on a session row: open it, or watch it while adding."""
+        rows = self.rows
+        if not rows:
+            return
+        self.cursor = index
+        session = rows[index]
+        if self.mode == ADDING:
+            self.set_watched([*self.watched, session["id"]])
+            return
+        if session["phase"] == "missing":
+            self.notice = f"{session['id']} no longer exists; press x to unwatch"
+            return
+        attach(self.target, session["id"])
+        self.attached_id = session["id"]
+
+    def unwatch(self):
+        """Only hides the session here; it keeps running."""
+        rows = self.rows
+        if self.mode != WATCHED or not rows:
+            return
+        session_id = rows[self.cursor]["id"]
+        self.set_watched([i for i in self.watched if i != session_id])
+
+    def switch_mode(self, mode):
+        self.mode = mode
+        self.cursor = 0
+        self.notice = None
+
+    def default_cwd(self):
+        """New work usually belongs next to the session open on the left."""
+        session = self.sessions.get(self.attached_id)
+        return session["cwd"] if session else os.getcwd()
+
+    def ask(self, label, default=""):
+        """
+        One line of input in the bottom rows; get_wch keeps CJK input intact,
+        which getstr (bytes) does not. Returns None on Esc.
+        """
+        screen = self.screen
+        height, width = screen.getmaxyx()
+        text = default
+        curses.curs_set(1)
+        screen.timeout(-1)
+        try:
+            while True:
+                for row in (height - 3, height - 2, height - 1):
+                    screen.move(row, 0)
+                    screen.clrtoeol()
+                screen.addstr(height - 3, 0, clip(label, width - 1), curses.A_BOLD)
+                tail = text
+                while sum(map(cell_width, tail)) > width - 2:
+                    tail = tail[1:]
+                screen.addstr(height - 2, 0, f"> {tail}")
+                screen.addstr(height - 1, 0, clip("⏎ ok  esc cancel", width - 1), curses.A_DIM)
+                screen.move(height - 2, min(width - 1, 2 + sum(map(cell_width, tail))))
+                screen.refresh()
+                char = screen.get_wch()
+                if char in ("\n", "\r", curses.KEY_ENTER):
+                    return text.strip()
+                if char == "\x1b":
+                    return None
+                if char in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+                    text = text[:-1]
+                elif isinstance(char, str) and char.isprintable():
+                    text += char
+        finally:
+            curses.curs_set(0)
+            screen.timeout(250)
+
+    def new_session(self):
+        """A session started here is watched right away."""
+        prompt = self.ask("New session: first message")
+        if not prompt:
+            return
+        name = self.ask("Name (⏎ to let Claude name it)")
+        if name is None:
+            return
+        cwd = self.ask("Directory", self.default_cwd())
+        if not cwd:
+            return
+        try:
+            session_id = create_session(prompt, name, os.path.expanduser(cwd))
+        except (RuntimeError, OSError) as exc:
+            self.notice = f"new session failed: {exc}"
+            return
+        self.switch_mode(WATCHED)
+        self.set_watched([*self.watched, session_id])
+        attach(self.target, session_id)
+        self.attached_id = session_id
+        self.refresh()
+
+    def command(self, name):
+        if name == "new":
+            self.new_session()
+        elif name == "add":
+            self.switch_mode(ADDING)
+        elif name == "back":
+            self.switch_mode(WATCHED)
+
+    def handle(self, key):
+        """Returns False when the person asked to quit."""
+        if key == ord("q"):
+            return False
+        if key in (curses.KEY_UP, ord("k")):
+            self.cursor = max(0, self.cursor - 1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            self.cursor = min(len(self.rows) - 1, self.cursor + 1)
+        elif key in (curses.KEY_ENTER, 10, 13):
+            self.activate(self.cursor)
+        elif key == ord("n"):
+            self.new_session()
+        elif key == ord("a"):
+            self.switch_mode(ADDING if self.mode == WATCHED else WATCHED)
+        elif key == 27 and self.mode == ADDING:
+            self.switch_mode(WATCHED)
+        elif key == ord("x"):
+            self.unwatch()
+        elif key == ord("r"):
+            self.refresh()
+        elif key == curses.KEY_MOUSE:
+            try:
+                _, _, my, _, state = curses.getmouse()
+            except curses.error:
+                # ncurses reports KEY_MOUSE for sequences it then cannot decode
+                # (seen from VS Code's terminal through tmux); they carry no click.
+                log("ignored a mouse event ncurses could not decode")
+                return True
+            # One click arrives as press then release; acting on both fired the
+            # row that the press redrew under the pointer (back -> new session).
+            if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
+                kind, value = self.actions.get(my, (None, None))
+                if kind == "open":
+                    self.activate(value)
+                elif kind == "cmd":
+                    self.command(value)
+        return True
+
+    def run(self):
+        curses.curs_set(0)
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_GREEN, -1)
+        curses.init_pair(3, curses.COLOR_YELLOW, -1)
+        curses.mousemask(curses.ALL_MOUSE_EVENTS)
+        curses.mouseinterval(0)
+        self.screen.timeout(250)
+        self.refresh()
+        while True:
+            if time.monotonic() - self.fetched_at >= REFRESH_SECONDS:
+                self.refresh()
+            self.draw()
+            key = self.screen.getch()
+            if key != -1 and not self.handle(key):
+                return
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, help="tmux pane id that shows the opened session")
+    args = parser.parse_args()
+    os.environ.setdefault("ESCDELAY", "25")
+    curses.wrapper(lambda screen: SessionList(screen, args.target).run())
+
+
+if __name__ == "__main__":
+    main()

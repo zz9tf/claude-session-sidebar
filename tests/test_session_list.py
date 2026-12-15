@@ -1,0 +1,172 @@
+import importlib.util
+import json
+import pathlib
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("session_list", ROOT / "bin" / "session_list.py")
+session_list = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(session_list)
+
+SESSIONS = [
+    {"id": "a", "name": "old done", "status": None, "pid": None, "state": "done", "cwd": "/x", "startedAt": 1},
+    {"id": "b", "name": "worker", "status": "busy", "state": "working", "cwd": "/x", "startedAt": 2, "pid": 9},
+    {"name": "repl", "status": "idle", "cwd": "/x", "startedAt": 3, "kind": "interactive", "pid": 8},
+    {"id": "c", "name": "new done", "status": "idle", "state": "done", "cwd": "/x", "startedAt": 4, "pid": 7},
+]
+
+
+def fetched():
+    completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(SESSIONS))
+    with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
+        sessions = session_list.fetch_sessions()
+    return sessions, run
+
+
+class FetchSessionsTest(unittest.TestCase):
+    def test_keeps_background_sessions_by_id_including_exited(self):
+        sessions, run = fetched()
+
+        self.assertEqual(run.call_args.args[0], ["claude", "agents", "--json", "--all"])
+        self.assertEqual(sorted(sessions), ["a", "b", "c"])
+        self.assertFalse(sessions["a"]["isRunning"])
+        self.assertTrue(sessions["b"]["isRunning"])
+
+
+class WatchListTest(unittest.TestCase):
+    def test_watched_rows_rank_working_first_and_keep_missing_ids(self):
+        sessions, _ = fetched()
+
+        rows = session_list.watched_rows(sessions, ["a", "gone", "b"])
+
+        self.assertEqual([r["id"] for r in rows], ["b", "a", "gone"])
+        self.assertEqual(rows[2]["phase"], "missing")
+
+    def test_addable_rows_are_unwatched_newest_first(self):
+        sessions, _ = fetched()
+
+        self.assertEqual([r["id"] for r in session_list.addable_rows(sessions, ["b"])], ["c", "a"])
+
+    def test_round_trips_watch_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "nested" / "watched.json"
+            self.assertEqual(session_list.load_watched(path), [])
+
+            session_list.save_watched(["b", "c"], path)
+
+            self.assertEqual(session_list.load_watched(path), ["b", "c"])
+
+
+class ClipTest(unittest.TestCase):
+    def test_keeps_indent_and_collapses_whitespace(self):
+        self.assertEqual(session_list.clip("  done ·\n Desktop", 40), "  done · Desktop")
+
+    def test_counts_cjk_as_two_cells(self):
+        self.assertEqual(session_list.clip("Lab notes 框架搭建", 14), "Lab notes 框…")
+
+
+class AttachTest(unittest.TestCase):
+    def test_respawns_main_pane_and_focuses_it(self):
+        with mock.patch.object(session_list.subprocess, "run") as run:
+            session_list.attach("%1", "abc")
+
+        self.assertEqual(
+            [c.args[0] for c in run.call_args_list],
+            [
+                ["tmux", "respawn-pane", "-k", "-t", "%1", "claude attach abc"],
+                ["tmux", "select-pane", "-t", "%1"],
+            ],
+        )
+
+
+class CreateSessionTest(unittest.TestCase):
+    def test_returns_id_from_colored_output(self):
+        output = "backgrounded · \x1b[36m1a2b3c4d\x1b[39m · topic\n"
+        completed = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
+        with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
+            session_id = session_list.create_session("do x", "topic", "/w")
+
+        self.assertEqual(session_id, "1a2b3c4d")
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--name", "topic", "do x"])
+        self.assertEqual(run.call_args.kwargs["cwd"], "/w")
+
+    def test_omits_name_when_blank(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="backgrounded · ab12 · x", stderr="")
+        with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
+            session_list.create_session("do x", "", "/w")
+
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "do x"])
+
+    def test_raises_with_cli_message(self):
+        completed = subprocess.CompletedProcess([], 1, stdout="Workspace not trusted. Run claude\n", stderr="")
+        with mock.patch.object(session_list.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(RuntimeError, "Workspace not trusted"):
+                session_list.create_session("do x", "", "/w")
+
+
+class MouseTest(unittest.TestCase):
+    def click(self, sidebar, y):
+        """A real click: press, then release on the same row, each followed by a redraw."""
+        for state in (session_list.curses.BUTTON1_PRESSED, session_list.curses.BUTTON1_RELEASED):
+            with mock.patch.object(session_list.curses, "getmouse", return_value=(0, 2, y, 0, state)):
+                sidebar.handle(session_list.curses.KEY_MOUSE)
+            sidebar.actions = layout(sidebar)
+
+    def sidebar(self):
+        with mock.patch.object(session_list, "load_watched", return_value=[]):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        sidebar.actions = layout(sidebar)
+        return sidebar
+
+    def test_back_click_does_not_start_a_new_session(self):
+        sidebar = self.sidebar()
+        sidebar.switch_mode(session_list.ADDING)
+        sidebar.actions = layout(sidebar)
+
+        with mock.patch.object(sidebar, "new_session") as new_session:
+            self.click(sidebar, 2)
+
+        self.assertEqual(sidebar.mode, session_list.WATCHED)
+        new_session.assert_not_called()
+
+    def test_undecodable_mouse_event_is_skipped_and_logged(self):
+        sidebar = self.sidebar()
+        error = session_list.curses.error("getmouse() returned ERR")
+
+        with mock.patch.object(session_list.curses, "getmouse", side_effect=error), \
+                mock.patch.object(session_list, "log") as log:
+            keep_running = sidebar.handle(session_list.curses.KEY_MOUSE)
+
+        self.assertTrue(keep_running)
+        log.assert_called_once()
+
+    def test_watching_click_adds_only_the_clicked_session(self):
+        sidebar = self.sidebar()
+        sidebar.switch_mode(session_list.ADDING)
+        sidebar.actions = layout(sidebar)
+
+        with mock.patch.object(session_list, "save_watched"):
+            self.click(sidebar, 4)
+
+        self.assertEqual(sidebar.watched, ["c"])
+
+
+def layout(sidebar):
+    """The click map draw() builds, without a screen: header, blank, commands, blank, two rows per session."""
+    if sidebar.mode == session_list.WATCHED:
+        actions = {2: ("cmd", "new"), 3: ("cmd", "add")}
+        first = 5
+    else:
+        actions = {2: ("cmd", "back")}
+        first = 4
+    for index in range(len(sidebar.rows)):
+        actions[first + 2 * index] = actions[first + 2 * index + 1] = ("open", index)
+    return actions
+
+
+if __name__ == "__main__":
+    unittest.main()

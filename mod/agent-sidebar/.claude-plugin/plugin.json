@@ -1,0 +1,6 @@
+{
+  "name": "agent-sidebar",
+  "version": "0.1.0",
+  "description": "Docked sidebar listing this session's agents with status; select one to see its latest messages",
+  "types": "./types/index.d.ts"
+}

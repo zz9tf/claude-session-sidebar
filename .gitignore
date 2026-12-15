@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+mod/*/.claude-plugin/types/
+mod/*/tsconfig.json
+.claude/

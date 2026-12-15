@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Runs the sidebar in its tmux pane. A crash would otherwise close the pane and
+# take the traceback with it, so it is logged, shown, and the sidebar restarts.
+set -uo pipefail
+
+TARGET="$1"
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+LOG_DIR="${HOME}/.config/claude-session-sidebar"
+LOG="${LOG_DIR}/sidebar.log"
+mkdir -p "$LOG_DIR"
+
+while true; do
+  python3 "$HERE/session_list.py" --target "$TARGET" 2> >(tee -a "$LOG" >&2)
+  status=$?
+  if [[ $status -eq 0 ]]; then
+    exit 0
+  fi
+  echo "[$(date '+%F %T')] sidebar exited with status $status" >> "$LOG"
+  echo
+  echo "Sidebar crashed (status $status). Full log: $LOG"
+  read -r -p "Press Enter to restart it, or close this pane. " _
+done
