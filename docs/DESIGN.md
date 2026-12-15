@@ -29,7 +29,7 @@ automatically; any session can be unwatched without stopping it.
 
 ## Components
 
-- `bin/claude-sessions` (bash): creates or reattaches the tmux session
+- `bin/tmclaude` (bash): creates or reattaches the tmux session
   `claude-sessions`; main pane runs `claude agents`, sidebar pane runs
   `session_list.py --target <main pane id>`; turns tmux mouse mode on.
 - `bin/session_list.py` (python, stdlib curses):

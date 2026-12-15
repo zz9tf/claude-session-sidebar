@@ -27,7 +27,13 @@ main_pane="$(tmux new-session -d -s "$TMUX_SESSION" -x "$(tput cols)" -y "$(tput
 tmux set-option -t "$TMUX_SESSION" mouse on
 # The sidebar targets this pane by id; if its program exits (a stopped session,
 # a quit agent view) the pane must stay so the next pick can respawn it.
-tmux set-option -p -t "$main_pane" remain-on-exit on
+# Pane options arrived in tmux 3.0; older servers (common on HPC) get it per window.
+tmux_major="$(tmux -V | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+if (( tmux_major >= 3 )); then
+  tmux set-option -p -t "$main_pane" remain-on-exit on
+else
+  tmux set-window-option -t "$main_pane" remain-on-exit on
+fi
 tmux split-window -h -l "$SIDEBAR_COLUMNS" -t "$main_pane" \
   "'$HERE/run-sidebar' '$main_pane'"
 tmux select-pane -t "$main_pane"

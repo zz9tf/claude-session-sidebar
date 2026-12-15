@@ -14,22 +14,31 @@ right. Click a session (or select it and press Enter) to switch the left side to
 
 ## Requirements
 
-- Claude Code with `claude agents` / `claude attach` (tested on 2.1.287)
-- tmux (tested on 3.5a)
-- python3 with curses (standard library only)
+- macOS or Linux (on Windows: inside WSL)
+- Claude Code with `claude agents --json` / `claude attach`, logged in (tested on 2.1.287 and 2.1.347)
+- tmux 2.1+ (tested on 3.4 and 3.5a)
+- python3 3.7+ with curses (standard library only)
+
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zz9tf/claude-session-sidebar/main/install.sh | bash
+```
+
+or, from a clone of this repository, `./install.sh`. The installer checks the
+requirements, links `~/.local/bin/tmclaude` to `bin/tmclaude` (cloning the
+repository into `~/.local/share/claude-session-sidebar` when piped from curl),
+and adds `~/.local/bin` to your shell's PATH if it is missing. Running it again
+updates the clone. `./install.sh --uninstall` removes the command.
+
+**Windows:** tmux and curses do not exist natively. Install WSL
+(`wsl --install` in an admin PowerShell, then reboot), install and log in to
+Claude Code inside the Linux distribution, and run the installer there.
 
 ## Usage
 
-From a clone of this repository:
-
 ```bash
-./bin/claude-sessions
-```
-
-Optional: put it on your PATH (any directory on your PATH works).
-
-```bash
-ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
+tmclaude
 ```
 
 | In the sidebar | Action |
@@ -51,7 +60,7 @@ The list refreshes every 2 seconds on its own.
 
 Moving between panes: click a pane, or `Ctrl+b` then `←`/`→`.
 Leave the whole layout: `Ctrl+b d` (sessions keep running); re-run
-`claude-sessions` to come back. Settings via environment variables:
+`tmclaude` to come back. Settings via environment variables:
 `CLAUDE_SESSIONS_SIDEBAR_COLUMNS` (default 28) and
 `CLAUDE_SESSIONS_TMUX_NAME` (default `claude-sessions`).
 
@@ -91,7 +100,8 @@ Every crash is appended to `~/.config/claude-session-sidebar/sidebar.log`.
 
 | Path | What |
 | --- | --- |
-| `bin/claude-sessions` | launcher: builds or reattaches the tmux layout |
+| `bin/tmclaude` | launcher: builds or reattaches the tmux layout |
+| `install.sh` | installer for the `tmclaude` command |
 | `bin/session_list.py` | the sidebar (curses) |
 | `bin/run-sidebar` | runs the sidebar; on a crash logs it, shows it and restarts it after 5s |
 | `tests/` | unit tests for the sidebar (`python -m unittest discover -s tests`) |
