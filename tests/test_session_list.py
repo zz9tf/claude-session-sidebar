@@ -185,5 +185,120 @@ def layout(sidebar):
     return actions
 
 
+class StopTest(unittest.TestCase):
+    def sidebar(self, watched):
+        with mock.patch.object(session_list, "load_watched", return_value=watched):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        return sidebar
+
+    def test_stop_session_runs_claude_stop(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="stopped b\n", stderr="")
+        with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
+            session_list.stop_session("b")
+
+        self.assertEqual(run.call_args.args[0], ["claude", "stop", "b"])
+
+    def test_stop_session_raises_with_cli_message(self):
+        completed = subprocess.CompletedProcess([], 1, stdout="", stderr="no session zz\n")
+        with mock.patch.object(session_list.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(RuntimeError, "no session zz"):
+                session_list.stop_session("zz")
+
+    def test_confirmed_stop_stops_and_unwatches_the_selected_session(self):
+        sidebar = self.sidebar(["c", "b"])
+        with mock.patch.object(sidebar, "confirm", return_value=True), \
+                mock.patch.object(session_list, "stop_session") as stop, \
+                mock.patch.object(session_list, "save_watched") as save, \
+                mock.patch.object(sidebar, "refresh"):
+            sidebar.handle(ord("s"))
+
+        stop.assert_called_once_with("b")
+        self.assertEqual(sidebar.watched, ["c"])
+        save.assert_called_once_with(["c"])
+
+    def test_declined_stop_does_nothing(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(sidebar, "confirm", return_value=False), \
+                mock.patch.object(session_list, "stop_session") as stop:
+            sidebar.handle(ord("s"))
+
+        stop.assert_not_called()
+        self.assertEqual(sidebar.watched, ["b"])
+
+    def test_exited_session_is_not_stopped_again(self):
+        sidebar = self.sidebar(["a"])
+        with mock.patch.object(sidebar, "confirm") as confirm, \
+                mock.patch.object(session_list, "stop_session") as stop:
+            sidebar.handle(ord("s"))
+
+        confirm.assert_not_called()
+        stop.assert_not_called()
+        self.assertIn("not running", sidebar.notice)
+
+    def test_failed_stop_is_shown(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(sidebar, "confirm", return_value=True), \
+                mock.patch.object(session_list, "stop_session", side_effect=RuntimeError("boom")):
+            sidebar.handle(ord("s"))
+
+        self.assertEqual(sidebar.notice, "stop failed: boom")
+        self.assertEqual(sidebar.watched, ["b"])
+
+
+class PackTest(unittest.TestCase):
+    def test_keeps_each_key_with_its_label(self):
+        rows = session_list.pack(["⏎ open", "n new", "a add", "x hide", "s stop", "r rename"], 27)
+
+        self.assertEqual(rows, ["⏎ open  n new  a add", "x hide  s stop  r rename"])
+
+
+class RenameTest(unittest.TestCase):
+    def sidebar(self, watched):
+        with mock.patch.object(session_list, "load_watched", return_value=watched):
+            sidebar = session_list.SessionList(None, "%1")
+        sidebar.sessions, _ = fetched()
+        return sidebar
+
+    def test_renames_the_selected_running_session(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(sidebar, "ask", return_value="api work"), \
+                mock.patch.object(sidebar, "draw"), \
+                mock.patch.object(sidebar, "refresh"), \
+                mock.patch.object(session_list, "rename_session") as rename:
+            sidebar.handle(ord("r"))
+
+        rename.assert_called_once_with("b", "api work")
+        self.assertIsNone(sidebar.notice)
+
+    def test_unchanged_or_cancelled_name_does_nothing(self):
+        for answer in (None, "", "worker"):
+            sidebar = self.sidebar(["b"])
+            with mock.patch.object(sidebar, "ask", return_value=answer), \
+                    mock.patch.object(session_list, "rename_session") as rename:
+                sidebar.handle(ord("r"))
+
+            rename.assert_not_called()
+
+    def test_exited_session_is_not_renamed(self):
+        sidebar = self.sidebar(["a"])
+        with mock.patch.object(sidebar, "ask") as ask, \
+                mock.patch.object(session_list, "rename_session") as rename:
+            sidebar.handle(ord("r"))
+
+        ask.assert_not_called()
+        rename.assert_not_called()
+        self.assertIn("not running", sidebar.notice)
+
+    def test_failed_rename_is_shown(self):
+        sidebar = self.sidebar(["b"])
+        with mock.patch.object(sidebar, "ask", return_value="api work"), \
+                mock.patch.object(sidebar, "draw"), \
+                mock.patch.object(session_list, "rename_session", side_effect=RuntimeError("timed out")):
+            sidebar.handle(ord("r"))
+
+        self.assertEqual(sidebar.notice, "rename failed: timed out")
+
+
 if __name__ == "__main__":
     unittest.main()

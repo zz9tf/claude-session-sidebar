@@ -38,9 +38,12 @@ ln -s "$PWD/bin/claude-sessions" /usr/local/bin/claude-sessions
 | click `+ new session` / `n` | start a new background session, watch it and open it (see below) |
 | click `+ add existing` / `a` | pick sessions to watch from all background sessions; `esc` / `← back` returns |
 | `x` | unwatch the selected session (it keeps running; only hidden here) |
+| `s` | stop the selected session after a `y/n` confirmation, and unwatch it (its transcript stays; `a` can watch and reopen it) |
+| `r` | rename the selected running session (sent to it as `/rename`) |
 | `↑` `↓` / `j` `k` | move the cursor |
-| `r` | refresh now (auto-refresh every 2s) |
 | `q` | close the sidebar |
+
+The list refreshes every 2 seconds on its own.
 
 Moving between panes: click a pane, or `Ctrl+b` then `←`/`→`.
 Leave the whole layout: `Ctrl+b d` (sessions keep running); re-run

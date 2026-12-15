@@ -169,6 +169,65 @@ def create_session(prompt, name, cwd):
     return match.group(1)
 
 
+def pack(items, width):
+    """Footer rows: items joined by two spaces, never split across rows."""
+    rows = []
+    for item in items:
+        joined = f"{rows[-1]}  {item}" if rows else item
+        if rows and sum(map(cell_width, joined)) <= width:
+            rows[-1] = joined
+        else:
+            rows.append(item)
+    return rows
+
+
+def wait_until(check, seconds, what):
+    """Polls `check` every 0.25s; raises naming `what` if it never holds."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"timed out waiting for {what}")
+
+
+def rename_session(session_id, name):
+    """
+    The CLI has no rename command, so this types `/rename <name>` into a
+    throwaway viewer of the session (a hidden tmux session), confirms the new
+    name through `claude agents`, and closes the viewer. The session itself,
+    and whatever the main pane shows, are untouched.
+    """
+    viewer = f"claude-sessions-rename-{session_id}"
+    pane = subprocess.run(
+        ["tmux", "new-session", "-d", "-s", viewer, "-x", "120", "-y", "30",
+         "-P", "-F", "#{pane_id}", f"claude attach {session_id}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    try:
+        def prompt_ready():
+            screen = subprocess.run(
+                ["tmux", "capture-pane", "-p", "-t", pane], capture_output=True, text=True, check=True
+            ).stdout
+            return "❯" in screen
+
+        wait_until(prompt_ready, 15, "the session's prompt")
+        subprocess.run(["tmux", "send-keys", "-t", pane, "-l", f"/rename {name}"], check=True)
+        time.sleep(0.3)
+        subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True)
+        wait_until(lambda: fetch_sessions().get(session_id, {}).get("name") == name, 10, "the new name")
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", viewer], check=True)
+
+
+def stop_session(session_id):
+    """Ends the session's process; its transcript stays, so attaching restarts it."""
+    done = subprocess.run(["claude", "stop", session_id], capture_output=True, text=True)
+    if done.returncode != 0:
+        output = ANSI.sub("", done.stdout + done.stderr).strip()
+        raise RuntimeError(output.splitlines()[0] if output else f"claude stop exited {done.returncode}")
+
+
 class SessionList:
     def __init__(self, screen, target_pane):
         self.screen = screen
@@ -214,11 +273,17 @@ class SessionList:
         # y -> what a click on that row does: ("open", index) or ("cmd", name)
         self.actions = {}
         rows = self.rows
+        footer = (
+            ["⏎ open", "n new", "a add", "x hide", "s stop", "r rename"]
+            if self.mode == WATCHED
+            else ["⏎/click watch", "esc back"]
+        )
+        footer_rows = pack(footer, width)
         y = 0
 
         def put(text, attr=0, action=None):
             nonlocal y
-            if y < height - 1:
+            if y < height - len(footer_rows):
                 screen.addstr(y, 0, clip(text, width), attr)
             if action:
                 self.actions[y] = action
@@ -256,12 +321,8 @@ class SessionList:
                 detail += f" · {os.path.basename(s['cwd'])}"
             for row in wrap(detail, width, "  ", first="  "):
                 put(row, attr | curses.A_DIM, ("open", index))
-        footer = (
-            "⏎ open n new a add x hide"
-            if self.mode == WATCHED
-            else "⏎/click watch  esc back"
-        )
-        screen.addstr(height - 1, 0, clip(footer, width), curses.A_DIM)
+        for offset, row in enumerate(footer_rows):
+            screen.addstr(height - len(footer_rows) + offset, 0, row, curses.A_DIM)
         screen.refresh()
 
     def activate(self, index):
@@ -287,6 +348,67 @@ class SessionList:
             return
         session_id = rows[self.cursor]["id"]
         self.set_watched([i for i in self.watched if i != session_id])
+
+    def confirm(self, question):
+        """Asks in the bottom rows; only `y` agrees, any other key declines."""
+        screen = self.screen
+        height, width = screen.getmaxyx()
+        rows = wrap(f"{question} y/n", width - 1, "")
+        for offset, row in enumerate(rows):
+            screen.move(height - len(rows) + offset, 0)
+            screen.clrtoeol()
+            screen.addstr(height - len(rows) + offset, 0, row, curses.color_pair(3) | curses.A_BOLD)
+        screen.refresh()
+        screen.timeout(-1)
+        try:
+            return screen.getch() == ord("y")
+        finally:
+            screen.timeout(250)
+
+    def stop_selected(self):
+        """
+        Stops the process and unwatches it: a stopped session is one the person
+        is done with. Its transcript stays; `a` can watch and reopen it later.
+        """
+        rows = self.rows
+        if self.mode != WATCHED or not rows:
+            return
+        session = rows[self.cursor]
+        if not session["isRunning"]:
+            self.notice = f"{session['name']} is not running"
+            return
+        if not self.confirm(f"Stop {session['name']}?"):
+            return
+        try:
+            stop_session(session["id"])
+        except RuntimeError as exc:
+            self.notice = f"stop failed: {exc}"
+            return
+        self.notice = None
+        self.set_watched([i for i in self.watched if i != session["id"]])
+        self.refresh()
+
+    def rename_selected(self):
+        """Running sessions only: attaching an exited one to rename it would restart it."""
+        rows = self.rows
+        if self.mode != WATCHED or not rows:
+            return
+        session = rows[self.cursor]
+        if not session["isRunning"]:
+            self.notice = f"{session['name']} is not running; open it first"
+            return
+        name = self.ask(f"Rename {session['name']} to", session["name"])
+        if not name or name == session["name"]:
+            return
+        self.notice = "renaming…"
+        self.draw()
+        try:
+            rename_session(session["id"], name)
+        except (RuntimeError, subprocess.CalledProcessError) as exc:
+            self.notice = f"rename failed: {exc}"
+            return
+        self.notice = None
+        self.refresh()
 
     def switch_mode(self, mode):
         self.mode = mode
@@ -382,8 +504,10 @@ class SessionList:
             self.switch_mode(WATCHED)
         elif key == ord("x"):
             self.unwatch()
+        elif key == ord("s"):
+            self.stop_selected()
         elif key == ord("r"):
-            self.refresh()
+            self.rename_selected()
         elif key == curses.KEY_MOUSE:
             try:
                 _, _, my, _, state = curses.getmouse()
