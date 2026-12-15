@@ -103,3 +103,7 @@ claude --plugin-dir ./mod/agent-sidebar
 ```
 
 Checks: `claude plugin validate mod/agent-sidebar` and `claude plugin test mod/agent-sidebar`.
+
+## License
+
+MIT; see [LICENSE](LICENSE).
