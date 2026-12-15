@@ -4,6 +4,7 @@
 set -uo pipefail
 
 TARGET="$1"
+RESTART_SECONDS="${CLAUDE_SESSIONS_RESTART_SECONDS:-5}"
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 LOG_DIR="${HOME}/.config/claude-session-sidebar"
 LOG="${LOG_DIR}/sidebar.log"
@@ -18,5 +19,10 @@ while true; do
   echo "[$(date '+%F %T')] sidebar exited with status $status" >> "$LOG"
   echo
   echo "Sidebar crashed (status $status). Full log: $LOG"
-  read -r -p "Press Enter to restart it, or close this pane. " _
+  # The error stays on screen for the countdown; Enter skips the wait.
+  for ((left = RESTART_SECONDS; left > 0; left--)); do
+    printf '\rRestarting in %ds (Enter: now) ' "$left"
+    read -r -t 1 _ && break
+  done
+  echo
 done

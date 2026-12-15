@@ -76,9 +76,9 @@ can be watched; plain interactive sessions have no id to attach.
 
 ### If the sidebar crashes
 
-The sidebar pane stays open, shows the error and waits: press Enter to
-restart it. Every crash is appended to
-`~/.config/claude-session-sidebar/sidebar.log`.
+The sidebar pane stays open, shows the error and restarts the sidebar after
+5 seconds (`CLAUDE_SESSIONS_RESTART_SECONDS`); Enter restarts it at once.
+Every crash is appended to `~/.config/claude-session-sidebar/sidebar.log`.
 
 ## Repository layout
 
@@ -86,7 +86,7 @@ restart it. Every crash is appended to
 | --- | --- |
 | `bin/claude-sessions` | launcher: builds or reattaches the tmux layout |
 | `bin/session_list.py` | the sidebar (curses) |
-| `bin/run-sidebar` | runs the sidebar; on a crash logs it, shows it and offers a restart |
+| `bin/run-sidebar` | runs the sidebar; on a crash logs it, shows it and restarts it after 5s |
 | `tests/` | unit tests for the sidebar (`python -m unittest discover -s tests`) |
 | `docs/DESIGN.md` | design of the session switcher |
 | `docs/findings.md` | what Claude Code offers and why tmux was chosen |
