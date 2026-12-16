@@ -199,13 +199,13 @@ def show_agent_view(target_pane):
     subprocess.run(["tmux", "respawn-pane", "-k", "-t", target_pane, "claude agents"], check=True)
 
 
-def create_session(prompt, name, cwd):
+def create_session(name, cwd):
     """
-    `claude --bg` refuses to start without a first prompt in some workspaces
-    (it reports the workspace as untrusted), so the prompt is required.
-    Returns the new session's id; raises with the CLI's own message.
+    Started without a prompt, the session waits idle for the first message,
+    typed in it once it opens. An untrusted directory makes `claude --bg`
+    refuse. Returns the new session's id; raises with the CLI's own message.
     """
-    argv = ["claude", "--bg", *(["--name", name] if name else []), prompt]
+    argv = ["claude", "--bg", *(["--name", name] if name else [])]
     done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
     output = ANSI.sub("", done.stdout + done.stderr)
     match = re.search(r"backgrounded · (\S+)", output)
@@ -596,18 +596,15 @@ class SessionList:
             screen.timeout(250)
 
     def new_session(self):
-        """A session started here is watched right away."""
-        prompt = self.ask("New session: first message")
-        if not prompt:
-            return
-        name = self.ask("Name (⏎ to let Claude name it)")
+        """
+        Only the name is asked here; the conversation happens in the main pane,
+        not in the narrow sidebar. The directory is the open session's.
+        """
+        name = self.ask("New session name (⏎: none)")
         if name is None:
             return
-        cwd = self.ask("Directory", self.default_cwd())
-        if not cwd:
-            return
         try:
-            session_id = create_session(prompt, name, os.path.expanduser(cwd))
+            session_id = create_session(name, self.default_cwd())
         except (RuntimeError, OSError) as exc:
             self.notice = f"new session failed: {exc}"
             return

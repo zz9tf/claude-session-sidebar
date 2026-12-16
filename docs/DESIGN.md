@@ -47,9 +47,9 @@ automatically; any session can be unwatched without stopping it.
     - help (`h`): every key and status glyph;
   - two rows per session: `glyph name`, then `state[ · exited] · cwd basename`;
   - the watch file is written via temp file + rename;
-  - `n`: asks first message (required), name
-    (optional) and directory (default: cwd of the session open on the left),
-    runs `claude --bg [--name N] "<message>"` there, watches and attaches the new id;
+  - `n`: asks only a name (optional), runs `claude --bg [--name N]` in the
+    cwd of the session open on the left (the session starts
+    idle; its first message is typed in it), watches and attaches the new id;
     a failure (e.g. untrusted workspace) stays shown until the next attempt;
   - Enter or click: `tmux respawn-pane -k -t <main> "claude attach <id>"`,
     then focus the main pane; `▸` marks the attached session.

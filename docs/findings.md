@@ -48,6 +48,8 @@ on tmux instead, and the mod is kept for the per-session subagent view.
 - In a directory that was never trusted it exits 1 with
   "Workspace not trusted. Run `claude` in <dir> once and accept the trust prompt".
   Observed both with and without a prompt; a previously trusted directory works.
+- Without a prompt it prints `backgrounded · <id> · <name> (idle — send a prompt to start)`;
+  attaching opens it waiting for the first message.
 
 ## Exited sessions
 

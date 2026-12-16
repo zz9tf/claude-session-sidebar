@@ -75,15 +75,11 @@ session deleted with `claude rm` stays listed dimmed until you unwatch it.
 
 ### Starting a new session (new topic)
 
-Press `n` in the sidebar, then answer
-three prompts (`esc` cancels):
-
-1. **first message**: required; the task the new session starts on.
-2. **name**: optional; `⏎` lets Claude name it.
-3. **directory**: defaults to the directory of the session open on the left.
-
-It runs `claude --bg [--name <name>] "<first message>"` in that directory and
-opens the new session on the left. If the directory has never been trusted,
+Press `n` in the sidebar and type a name (optional: `⏎` skips it, `esc`
+cancels). It runs `claude --bg [--name <name>]` in the directory of the
+session open on the left and opens the new, idle session there, where you
+type its first message.
+If the directory has never been trusted,
 Claude Code refuses ("Workspace not trusted"); the sidebar shows that
 message. Fix it by running `claude` once in that directory and accepting the
 trust prompt.

@@ -114,24 +114,24 @@ class CreateSessionTest(unittest.TestCase):
         output = "backgrounded · \x1b[36m1a2b3c4d\x1b[39m · topic\n"
         completed = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
         with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
-            session_id = session_list.create_session("do x", "topic", "/w")
+            session_id = session_list.create_session("topic", "/w")
 
         self.assertEqual(session_id, "1a2b3c4d")
-        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--name", "topic", "do x"])
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--name", "topic"])
         self.assertEqual(run.call_args.kwargs["cwd"], "/w")
 
     def test_omits_name_when_blank(self):
         completed = subprocess.CompletedProcess([], 0, stdout="backgrounded · ab12 · x", stderr="")
         with mock.patch.object(session_list.subprocess, "run", return_value=completed) as run:
-            session_list.create_session("do x", "", "/w")
+            session_list.create_session("", "/w")
 
-        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "do x"])
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg"])
 
     def test_raises_with_cli_message(self):
         completed = subprocess.CompletedProcess([], 1, stdout="Workspace not trusted. Run claude\n", stderr="")
         with mock.patch.object(session_list.subprocess, "run", return_value=completed):
             with self.assertRaisesRegex(RuntimeError, "Workspace not trusted"):
-                session_list.create_session("do x", "", "/w")
+                session_list.create_session("", "/w")
 
 
 class MouseTest(unittest.TestCase):
