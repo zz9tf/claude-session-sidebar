@@ -157,6 +157,18 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(sidebar.mode, session_list.WATCHED)
         new_session.assert_not_called()
 
+    def test_a_late_release_on_another_row_does_nothing(self):
+        sidebar = self.sidebar()
+        sidebar.switch_mode(session_list.ADDING)
+        sidebar.actions = layout(sidebar)
+        release = (0, 2, 4, 0, session_list.curses.BUTTON1_RELEASED)
+
+        with mock.patch.object(session_list.curses, "getmouse", return_value=release), \
+                mock.patch.object(session_list, "save_watched"):
+            sidebar.handle(session_list.curses.KEY_MOUSE)
+
+        self.assertEqual(sidebar.watched, [])
+
     def test_undecodable_mouse_event_is_skipped_and_logged(self):
         sidebar = self.sidebar()
         error = session_list.curses.error("getmouse() returned ERR")
@@ -448,7 +460,23 @@ class ViewsTest(unittest.TestCase):
 
     def test_help_lists_every_view_key(self):
         keys = {key for key, _ in session_list.HELP_KEYS}
-        self.assertTrue({"n", "a", "x", "s", "r", "w", "l", "q", "h", "esc"} <= keys)
+        self.assertTrue({"n", "a", "x", "s", "r", "w", "l", "q", "Q", "h", "esc"} <= keys)
+
+    def test_Q_closes_the_layout_from_any_view(self):
+        for view_key in (None, ord("h"), ord("l"), ord("a")):
+            sidebar = self.sidebar()
+            if view_key:
+                sidebar.handle(view_key)
+            with mock.patch.object(session_list, "close_layout") as close_layout:
+                sidebar.handle(ord("Q"))
+
+            close_layout.assert_called_once_with("%1")
+
+    def test_close_layout_kills_the_tmux_session_of_the_main_pane(self):
+        with mock.patch.object(session_list.subprocess, "run") as run:
+            session_list.close_layout("%7")
+
+        self.assertEqual(run.call_args.args[0], ["tmux", "kill-session", "-t", "%7"])
 
 
 if __name__ == "__main__":

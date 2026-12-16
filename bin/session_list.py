@@ -46,6 +46,7 @@ HELP_KEYS = [
     ("l", "list own tmux"),
     ("q", "close own tmux"),
     ("h", "this help"),
+    ("Q", "close the layout"),
     ("↑↓ j k", "move"),
     ("esc", "back"),
 ]
@@ -287,6 +288,15 @@ def open_watch(session_id):
 def close_watch(session_id):
     """Ends only the viewer; the session keeps running."""
     subprocess.run(["tmux", "kill-session", "-t", watch_name(session_id)], check=True)
+
+
+def close_layout(target_pane):
+    """
+    Kills the tmux session holding the layout (found through the main pane).
+    Background sessions, cw-<id> windows and the watch list are untouched;
+    tmclaude builds a fresh layout next time.
+    """
+    subprocess.run(["tmux", "kill-session", "-t", target_pane], check=True)
 
 
 def stop_session(session_id):
@@ -634,6 +644,8 @@ class SessionList:
             self.switch_mode(WATCHED)
         elif key == ord("q"):
             self.close_watch_selected()
+        elif key == ord("Q"):
+            close_layout(self.target)
         elif key in on_list and self.mode == WATCHED:
             on_list[key]()
         elif key == curses.KEY_MOUSE:
@@ -644,14 +656,21 @@ class SessionList:
                 # (seen from VS Code's terminal through tmux); they carry no click.
                 log("ignored a mouse event ncurses could not decode")
                 return
+            if os.environ.get("CLAUDE_SESSIONS_DEBUG_MOUSE"):
+                log(f"mouse y={my} state={state:#x} mode={self.mode} action={self.actions.get(my)}")
             # One click arrives as press then release; acting on both fired the
             # row that the press redrew under the pointer (back -> new session).
+            # Releases from VS Code through tmux also arrive late and on other
+            # rows (seen with CLAUDE_SESSIONS_DEBUG_MOUSE), so only presses act.
             if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
-                kind, value = self.actions.get(my, (None, None))
-                if kind == "open":
-                    self.activate(value)
-                elif kind == "cmd":
-                    self.command(value)
+                self.click(my)
+
+    def click(self, y):
+        kind, value = self.actions.get(y, (None, None))
+        if kind == "open":
+            self.activate(value)
+        elif kind == "cmd":
+            self.command(value)
 
     def run(self):
         curses.curs_set(0)

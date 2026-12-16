@@ -53,6 +53,7 @@ tmclaude
 | `l` | list the open `cw-<id>` sessions with their `tmux attach -t cw-<id>` commands |
 | `q` | close the selected session's `cw-<id>` (on the list or in `l`); the session keeps running |
 | `h` | show every key and status icon |
+| `Q` | close the whole layout (sessions, `cw-<id>` windows and the watch list stay; `tmclaude` builds a new one) |
 | `esc` / click `← back` | leave `a`, `l` or `h` (pressing the same key again also does) |
 | `↑` `↓` / `j` `k` | move the cursor |
 
@@ -95,6 +96,8 @@ can be watched; plain interactive sessions have no id to attach.
 The sidebar pane stays open, shows the error and restarts the sidebar after
 5 seconds (`CLAUDE_SESSIONS_RESTART_SECONDS`); Enter restarts it at once.
 Every crash is appended to `~/.config/claude-session-sidebar/sidebar.log`.
+To debug clicks, start it with `CLAUDE_SESSIONS_DEBUG_MOUSE=1 tmclaude` (after
+closing the layout): every mouse event is logged there too.
 
 ## Repository layout
 
