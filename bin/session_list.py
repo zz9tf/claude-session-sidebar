@@ -175,6 +175,10 @@ def wrap(text, width, indent, first=""):
         cut = max(cut, 1)
         rows.append(prefix + text[:cut].rstrip())
         text = text[cut:].lstrip()
+        # A pane narrower than the indent leaves no room, so the fit check
+        # above never passes; without this the empty remainder loops forever.
+        if not text:
+            return rows
         prefix = indent
 
 

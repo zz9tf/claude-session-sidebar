@@ -88,6 +88,9 @@ class WrapTest(unittest.TestCase):
     def test_breaks_a_word_longer_than_a_row(self):
         self.assertEqual(session_list.wrap("abcdefghij", 4, "  "), ["abcd", "  ef", "  gh", "  ij"])
 
+    def test_ends_when_the_pane_is_narrower_than_the_indent(self):
+        self.assertEqual(session_list.wrap("abc", 1, "  "), ["a", "  b", "  c"])
+
     def test_first_row_prefix_survives_whitespace_collapse(self):
         self.assertEqual(session_list.wrap("done ·\n Desktop", 40, "  ", first="  "), ["  done · Desktop"])
 
