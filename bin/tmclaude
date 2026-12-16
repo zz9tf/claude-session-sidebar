@@ -10,13 +10,15 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 open_layout() {
   if [[ -n "${TMUX:-}" ]]; then
-    tmux switch-client -t "$TMUX_SESSION"
+    tmux switch-client -t "=$TMUX_SESSION"
   else
-    tmux attach-session -t "$TMUX_SESSION"
+    tmux attach-session -t "=$TMUX_SESSION"
   fi
 }
 
-if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
+# "=" forces an exact name: a bare -t prefix-matches, so a leftover
+# claude-sessions-rename-* viewer would be mistaken for the layout.
+if tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
   open_layout
   exit 0
 fi
