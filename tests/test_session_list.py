@@ -157,17 +157,21 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(sidebar.mode, session_list.WATCHED)
         new_session.assert_not_called()
 
-    def test_a_late_release_on_another_row_does_nothing(self):
+    def test_the_release_row_clicks_not_the_press_row(self):
         sidebar = self.sidebar()
         sidebar.switch_mode(session_list.ADDING)
         sidebar.actions = layout(sidebar)
-        release = (0, 2, 4, 0, session_list.curses.BUTTON1_RELEASED)
+        events = [
+            (0, 2, 6, 0, session_list.curses.BUTTON1_PRESSED),   # stale row: session "a"
+            (0, 2, 4, 0, session_list.curses.BUTTON1_RELEASED),  # clicked row: session "c"
+        ]
 
-        with mock.patch.object(session_list.curses, "getmouse", return_value=release), \
+        with mock.patch.object(session_list.curses, "getmouse", side_effect=events), \
                 mock.patch.object(session_list, "save_watched"):
             sidebar.handle(session_list.curses.KEY_MOUSE)
+            sidebar.handle(session_list.curses.KEY_MOUSE)
 
-        self.assertEqual(sidebar.watched, [])
+        self.assertEqual(sidebar.watched, ["c"])
 
     def test_undecodable_mouse_event_is_skipped_and_logged(self):
         sidebar = self.sidebar()

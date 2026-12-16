@@ -660,9 +660,10 @@ class SessionList:
                 log(f"mouse y={my} state={state:#x} mode={self.mode} action={self.actions.get(my)}")
             # One click arrives as press then release; acting on both fired the
             # row that the press redrew under the pointer (back -> new session).
-            # Releases from VS Code through tmux also arrive late and on other
-            # rows (seen with CLAUDE_SESSIONS_DEBUG_MOUSE), so only presses act.
-            if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
+            # Only the release acts: from VS Code through tmux the press often
+            # carries a stale row while the release is where the person clicked
+            # (seen with CLAUDE_SESSIONS_DEBUG_MOUSE).
+            if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_RELEASED):
                 self.click(my)
 
     def click(self, y):
