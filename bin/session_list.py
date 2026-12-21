@@ -76,6 +76,8 @@ def fetch_sessions():
             # Exited sessions report `pid`/`status` as null or leave them out.
             s["phase"] = s.get("state") or s.get("status") or "exited"
             s["isRunning"] = s.get("pid") is not None
+            # A session never given a name (seen on a stopped one) has no `name` key.
+            s.setdefault("name", s["id"])
             sessions[s["id"]] = s
     return sessions
 
