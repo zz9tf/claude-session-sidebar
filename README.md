@@ -79,6 +79,8 @@ Press `n` in the sidebar and type a name (optional: `⏎` skips it, `esc`
 cancels). It runs `claude --bg [--name <name>]` in the directory of the
 session open on the left and opens the new, idle session there, where you
 type its first message.
+If that session is in a Claude worktree (`.claude/worktrees/`), the new one
+starts in the main repo instead.
 If the directory has never been trusted,
 Claude Code refuses ("Workspace not trusted"); the sidebar shows that
 message. Fix it by running `claude` once in that directory and accepting the

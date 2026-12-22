@@ -36,15 +36,19 @@ class FetchSessionsTest(unittest.TestCase):
         self.assertTrue(sessions["b"]["isRunning"])
 
 
-class ExistingDirTest(unittest.TestCase):
-    def test_removed_worktree_falls_back_to_its_repo(self):
+class MainRepoDirTest(unittest.TestCase):
+    def test_worktree_maps_to_its_repo_whether_or_not_it_still_exists(self):
         with tempfile.TemporaryDirectory() as repo:
-            worktrees = pathlib.Path(repo, ".claude", "worktrees")
-            worktrees.mkdir(parents=True)
+            worktree = pathlib.Path(repo, ".claude", "worktrees", "kept")
+            worktree.mkdir(parents=True)
 
-            self.assertEqual(session_list.existing_dir(str(worktrees)), str(worktrees))
-            self.assertEqual(session_list.existing_dir(f"{worktrees}/gone"), repo)
-            self.assertEqual(session_list.existing_dir(f"{repo}/gone/deeper"), repo)
+            self.assertEqual(session_list.main_repo_dir(str(worktree)), repo)
+            self.assertEqual(session_list.main_repo_dir(f"{repo}/.claude/worktrees/gone"), repo)
+
+    def test_plain_directory_is_kept_and_a_missing_one_uses_its_parent(self):
+        with tempfile.TemporaryDirectory() as repo:
+            self.assertEqual(session_list.main_repo_dir(repo), repo)
+            self.assertEqual(session_list.main_repo_dir(f"{repo}/gone/deeper"), repo)
 
 
 class WatchListTest(unittest.TestCase):
