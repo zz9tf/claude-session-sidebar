@@ -199,6 +199,18 @@ def show_agent_view(target_pane):
     subprocess.run(["tmux", "respawn-pane", "-k", "-t", target_pane, "claude agents"], check=True)
 
 
+def existing_dir(path):
+    """
+    A session outlives its directory when its worktree is removed. Falls back
+    to the repo that held the worktree, else to the nearest parent left.
+    """
+    path = pathlib.Path(path)
+    if path.is_dir():
+        return str(path)
+    repo = pathlib.Path(str(path).split("/.claude/worktrees/")[0])
+    return str(next(p for p in (repo, *repo.parents) if p.is_dir()))
+
+
 def create_session(name, cwd):
     """
     Started without a prompt, the session waits idle for the first message,
@@ -557,7 +569,7 @@ class SessionList:
     def default_cwd(self):
         """New work usually belongs next to the session open on the left."""
         session = self.sessions.get(self.attached_id)
-        return session["cwd"] if session else os.getcwd()
+        return existing_dir(session["cwd"]) if session else os.getcwd()
 
     def ask(self, label, default=""):
         """
