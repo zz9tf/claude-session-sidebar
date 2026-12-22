@@ -55,7 +55,7 @@ tmclaude
 | `h` | show every key and status icon |
 | `Q` | close the whole layout (sessions, `cw-<id>` windows and the watch list stay; `tmclaude` builds a new one) |
 | `esc` / click `← back` | leave `a`, `l` or `h` (pressing the same key again also does) |
-| `↑` `↓` / `j` `k` | move the cursor |
+| `↑` `↓` / `j` `k` / mouse wheel | move the cursor; a list longer than the pane scrolls with it |
 
 The list refreshes every 2 seconds on its own.
 

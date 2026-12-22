@@ -225,6 +225,83 @@ def layout(sidebar):
     return actions
 
 
+class FakeScreen:
+    def __init__(self, height, width=28):
+        self.size = (height, width)
+
+    def getmaxyx(self):
+        return self.size
+
+    def erase(self):
+        self.text = {}
+
+    def addstr(self, y, x, text, attr=0):
+        assert 0 <= y < self.size[0], y
+        self.text[y] = text
+
+    def refresh(self):
+        pass
+
+
+class ScrollTest(unittest.TestCase):
+    def sidebar(self, height=12):
+        with mock.patch.object(session_list, "load_watched", return_value=[]):
+            sidebar = session_list.SessionList(FakeScreen(height), "%1")
+        sidebar.sessions = {
+            f"s{i}": {"id": f"s{i}", "name": f"name{i}", "phase": "idle", "isRunning": True,
+                      "cwd": "/x", "startedAt": 100 - i}
+            for i in range(20)
+        }
+        sidebar.switch_mode(session_list.ADDING)
+        return sidebar
+
+    def draw(self, sidebar):
+        with mock.patch.object(session_list.curses, "color_pair", return_value=0):
+            sidebar.draw()
+        return list(sidebar.screen.text.values())
+
+    def test_the_view_follows_the_cursor_both_ways(self):
+        sidebar = self.sidebar()
+        steps = [ord("j")] * 19 + [ord("k")] * 19
+        for key in steps:
+            sidebar.handle(key)
+            shown = self.draw(sidebar)
+            self.assertIn(f"○ {sidebar.rows[sidebar.cursor]['name']}", shown)
+            self.assertIn("← back", shown)
+        self.assertEqual((sidebar.cursor, sidebar.top), (0, 0))
+
+    def test_click_after_scrolling_hits_the_row_shown(self):
+        sidebar = self.sidebar()
+        sidebar.cursor = 19
+        self.draw(sidebar)
+        for y, (kind, index) in sidebar.actions.items():
+            if kind == "open" and sidebar.screen.text[y].startswith("○"):
+                self.assertEqual(sidebar.screen.text[y], f"○ {sidebar.rows[index]['name']}")
+
+    def test_wheel_moves(self):
+        sidebar = self.sidebar()
+        for state, cursor in ((session_list.WHEEL_DOWN, 1), (session_list.WHEEL_UP, 0)):
+            with mock.patch.object(session_list.curses, "getmouse", return_value=(0, 2, 5, 0, state)):
+                sidebar.handle(session_list.curses.KEY_MOUSE)
+            self.assertEqual(sidebar.cursor, cursor)
+
+    def test_help_scrolls_to_its_last_line_and_stops(self):
+        sidebar = self.sidebar()
+        sidebar.switch_mode(session_list.HELP)
+        for _ in range(60):
+            sidebar.handle(ord("j"))
+            shown = self.draw(sidebar)
+        self.assertIn("▸ open on the left", shown)
+        top = sidebar.top
+        sidebar.handle(ord("k"))
+        self.draw(sidebar)
+        self.assertEqual(sidebar.top, top - 1)
+
+    def test_tiny_pane_does_not_crash(self):
+        for height in range(2, 8):
+            self.draw(self.sidebar(height))
+
+
 class StopTest(unittest.TestCase):
     def sidebar(self, watched):
         with mock.patch.object(session_list, "load_watched", return_value=watched):

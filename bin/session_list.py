@@ -32,6 +32,10 @@ GLYPHS = {
 # Lower sorts first: sessions that need the person float to the top.
 RANK = {"needs_input": 0, "waiting": 0, "working": 1, "busy": 1, "failed": 2, "idle": 3, "done": 4}
 
+# Python exposes BUTTON5_PRESSED only from 3.10 on; the value is ncurses' own.
+WHEEL_UP = curses.BUTTON4_PRESSED
+WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 0x200000)
+
 WATCHED, ADDING, MONITORS, HELP = "watched", "adding", "monitors", "help"
 
 # Short enough that each "key meaning" pair fits one row of the 28-column sidebar.
@@ -47,7 +51,7 @@ HELP_KEYS = [
     ("q", "close own tmux"),
     ("h", "this help"),
     ("Q", "close the layout"),
-    ("↑↓ j k", "move"),
+    ("↑↓ wheel", "move / scroll"),
     ("esc", "back"),
 ]
 HELP_GLYPHS = [
@@ -320,6 +324,17 @@ def stop_session(session_id):
         raise RuntimeError(output.splitlines()[0] if output else f"claude stop exited {done.returncode}")
 
 
+def scroll_top(top, first, last, size, total):
+    """
+    The first visible line of a `size`-line window over `total` lines, moved
+    from `top` only as far as needed to show lines first..last; an item taller
+    than the window shows its start.
+    """
+    top = max(top, last - size + 1)
+    top = min(top, first)
+    return max(0, min(top, total - size))
+
+
 class SessionList:
     def __init__(self, screen, target_pane):
         self.screen = screen
@@ -328,6 +343,8 @@ class SessionList:
         self.watched = load_watched()
         self.mode = WATCHED
         self.cursor = 0
+        # First visible line of the scrolling part, below the fixed header.
+        self.top = 0
         self.attached_id = None
         self.error = None
         self.notice = None
@@ -378,21 +395,16 @@ class SessionList:
             HELP: ["esc back"],
         }[self.mode]
         footer_rows = pack(footer, width)
-        y = 0
+        lines = []
 
         def put(text, attr=0, action=None):
-            nonlocal y
-            if y < height - len(footer_rows):
-                screen.addstr(y, 0, clip(text, width), attr)
-            if action:
-                self.actions[y] = action
-            y += 1
+            lines.append((text, attr, action))
 
         if self.mode == WATCHED:
             busy = sum(1 for s in rows if s["phase"] in ("working", "busy"))
             put(f"WATCHING {len(rows)} · {busy} working", curses.A_BOLD)
         else:
-            put({ADDING: "ADD TO WATCH", MONITORS: "OWN TMUX WINDOWS", HELP: "HELP"}[self.mode], curses.A_BOLD)
+            put({ADDING: f"ADD TO WATCH {len(rows)}", MONITORS: "OWN TMUX WINDOWS", HELP: "HELP"}[self.mode], curses.A_BOLD)
         for message in (self.error, self.notice):
             if message:
                 for line in message.split("\n"):
@@ -402,6 +414,7 @@ class SessionList:
         if self.mode != WATCHED:
             put("← back", curses.color_pair(1) | curses.A_BOLD, ("cmd", "back"))
             put("")
+        header_size = len(lines)
         if self.mode == HELP:
             for key, meaning in HELP_KEYS:
                 for row in wrap(meaning, width, "  ", first=f"{key} "):
@@ -437,6 +450,18 @@ class SessionList:
                 detail += f" · {os.path.basename(s['cwd'])}"
             for row in wrap(detail, width, "  ", first="  "):
                 put(row, attr | curses.A_DIM, ("open", index))
+        header, body = lines[:header_size], lines[header_size:]
+        space = height - len(footer_rows)
+        size = max(0, space - header_size)
+        selected = [i for i, line in enumerate(body) if line[2] == ("open", self.cursor)]
+        # Help has no cursor: it stays where the keys or the wheel put it.
+        first, last = (selected[0], selected[-1]) if selected else (self.top, self.top)
+        self.top = scroll_top(self.top, first, last, size, len(body))
+        visible = (header + body[self.top:self.top + size])[:space]
+        for y, (text, attr, action) in enumerate(visible):
+            screen.addstr(y, 0, clip(text, width), attr)
+            if action:
+                self.actions[y] = action
         for offset, row in enumerate(footer_rows):
             screen.addstr(height - len(footer_rows) + offset, 0, row, curses.A_DIM)
         screen.refresh()
@@ -561,6 +586,7 @@ class SessionList:
     def switch_mode(self, mode):
         self.mode = mode
         self.cursor = 0
+        self.top = 0
         self.notice = None
 
     def default_cwd(self):
@@ -631,6 +657,13 @@ class SessionList:
         """h, l and a open their view, and close it again from inside it."""
         self.switch_mode(WATCHED if self.mode == mode else mode)
 
+    def move(self, step):
+        """Moves the cursor, which the view follows; help has none, so it scrolls."""
+        if self.mode == HELP:
+            self.top = max(0, self.top + step)
+        else:
+            self.cursor = max(0, min(len(self.rows) - 1, self.cursor + step))
+
     def handle(self, key):
         # Keys that change sessions act only on the watch list, so a stray
         # press on the help or add view cannot stop or rename anything.
@@ -643,9 +676,9 @@ class SessionList:
         }
         views = {ord("h"): HELP, ord("l"): MONITORS, ord("a"): ADDING}
         if key in (curses.KEY_UP, ord("k")):
-            self.cursor = max(0, self.cursor - 1)
+            self.move(-1)
         elif key in (curses.KEY_DOWN, ord("j")):
-            self.cursor = min(len(self.rows) - 1, self.cursor + 1)
+            self.move(1)
         elif key in (curses.KEY_ENTER, 10, 13):
             self.activate(self.cursor)
         elif key in views:
@@ -675,6 +708,10 @@ class SessionList:
             # (seen with CLAUDE_SESSIONS_DEBUG_MOUSE).
             if state & (curses.BUTTON1_CLICKED | curses.BUTTON1_RELEASED):
                 self.click(my)
+            elif state & WHEEL_UP:
+                self.move(-1)
+            elif state & WHEEL_DOWN:
+                self.move(1)
 
     def click(self, y):
         kind, value = self.actions.get(y, (None, None))
